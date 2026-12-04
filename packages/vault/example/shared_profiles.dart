@@ -98,13 +98,13 @@ void main() async {
   // Create Alice
   accountIndexAlice = await _createProfile(
     vaultAlice,
-    'Alice522',
+    'Alice623',
     accountIndexAlice,
   );
   final aliceAccountIndex = accountIndexAlice;
 
   // Create Bob
-  accountIndexBob = await _createProfile(vaultBob, 'Bob410', accountIndexBob);
+  accountIndexBob = await _createProfile(vaultBob, 'Bob623', accountIndexBob);
   final bobAccountIndex = accountIndexBob;
 
   // Get Alice and Bob profiles
