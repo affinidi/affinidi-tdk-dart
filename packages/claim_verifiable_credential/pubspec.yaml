@@ -11,7 +11,7 @@ dependencies:
   dio: ^5.8.0+1
   jwt_decoder: ^2.0.1
   path: ^1.8.0
-  ssi: ^3.3.0
+  ssi: ^3.9.7
 dev_dependencies:
   affinidi_tdk_test_utilities: ^2.0.0
   build_runner: ^2.4.15

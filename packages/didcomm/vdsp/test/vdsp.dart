@@ -551,6 +551,134 @@ Future<void> main() async {
       final actual = await completer.future;
       expect(actual, isFalse);
     });
+
+    group('JWT VC issuer binding', () {
+      Future<JwtVcDataModelV1> signJwtVc({
+        required DidSigner signer,
+        required String issuerDid,
+      }) async {
+        final credential = MutableVcDataModelV1(
+          context: MutableJsonLdContext.fromJson([
+            'https://www.w3.org/2018/credentials/v1',
+          ]),
+          id: Uri.parse('uuid:${const Uuid().v4()}'),
+          type: {'VerifiableCredential'},
+          issuer: Issuer.uri(signer.did),
+          issuanceDate: DateTime.now().toUtc(),
+          credentialSubject: [
+            MutableCredentialSubject({
+              'id': holderSigner.did,
+              'email': holderEmail,
+            }),
+          ],
+        );
+
+        final (header, payload) = JwtVcDataModelV1.vcToJws(
+          VcDataModelV1.fromMutable(credential).toJson(),
+          signer,
+        );
+
+        // Name `issuerDid` as the issuer while `signer` still signs it.
+        payload['iss'] = issuerDid;
+        (payload['vc'] as Map<String, dynamic>)['issuer'] = issuerDid;
+
+        final signed = await JwtUtil(signer).signJwt(header, payload);
+
+        return JwtDm1Suite().parse(signed.serialized);
+      }
+
+      Future<DidSigner> createIssuerSigner() async {
+        final didManager = await createDidManager(
+          didMethod: 'did:key',
+          keyType: KeyType.p256,
+        );
+        final document = await didManager.getDidDocument();
+
+        return didManager.getSigner(document.assertionMethod.first.id);
+      }
+
+      Future<bool> verifierAccepts(JwtVcDataModelV1 credential) async {
+        final completer = Completer<bool>();
+
+        // A JWT VC carries no Data Integrity context, so the presentation
+        // adds it for its own proof.
+        final holderSigner = await holderDidManager.getSigner(
+          holderDidManager.authentication.first,
+        );
+        final vp = await LdVpDm1Suite().issue(
+          unsignedData: VpDataModelV1.fromMutable(
+            MutableVpDataModelV1(
+              context: MutableJsonLdContext.fromJson([
+                dmV1ContextUrl,
+                'https://w3id.org/security/data-integrity/v2',
+              ]),
+              id: Uri.parse(const Uuid().v4()),
+              type: {'VerifiablePresentation'},
+              holder: MutableHolder.uri(holderSigner.did),
+              verifiableCredential: [credential],
+            ),
+          ),
+          proofGenerator: DataIntegrityEcdsaJcsGenerator(signer: holderSigner),
+        );
+
+        final encryptedMessage = await createdEncryptedDataResponseMessage(
+          verifierDidManager: verifierDidManager,
+          holderDidManager: holderDidManager,
+          from: holderDidDocument.id,
+          body: VdspDataResponseBody(
+            responseFormat: 'application/json',
+            dataResponse: vp.toJson(),
+          ).toJson(),
+        );
+
+        final sut = VdspVerifier(
+          didManager: verifierDidManager,
+          mediatorClient: mockMediator.clients[verifierDidManager]!,
+        );
+
+        sut.listenForIncomingMessages(
+          onDataResponse:
+              ({
+                required VdspDataResponseMessage message,
+                required bool presentationAndCredentialsAreValid,
+                VerifiablePresentation? verifiablePresentation,
+                required VerificationResult presentationVerificationResult,
+                required List<VerificationResult> credentialVerificationResults,
+              }) {
+                completer.complete(presentationAndCredentialsAreValid);
+              },
+          onProblemReport: completer.completeError,
+          onError: completer.completeError,
+        );
+
+        mockMediator.responseControllers[verifierDidDocument.id]!.add(
+          encryptedMessage.toJson(),
+        );
+
+        return completer.future;
+      }
+
+      test('Should accept a JWT VC signed by its own issuer', () async {
+        final issuer = await createIssuerSigner();
+        final credential = await signJwtVc(
+          signer: issuer,
+          issuerDid: issuer.did,
+        );
+
+        expect(await verifierAccepts(credential), isTrue);
+      });
+
+      test('Should reject a JWT VC whose issuer is not its signer', () async {
+        final attacker = await createIssuerSigner();
+        final victim = await createIssuerSigner();
+        final credential = await signJwtVc(
+          signer: attacker,
+          issuerDid: victim.did,
+        );
+
+        expect(await verifierAccepts(credential), isFalse);
+      });
+    });
   });
 
   group('VDSP Holder Client Unit Tests', () {
