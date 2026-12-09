@@ -1,3 +1,7 @@
+## 5.0.3
+
+ - **FIX**: require ssi 3.9.7 so JWT credentials with a forged issuer are rejected (#315).
+
 ## 5.0.2
 
  - Update a dependency to the latest release.

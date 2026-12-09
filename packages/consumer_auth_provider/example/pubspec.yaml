@@ -8,6 +8,6 @@ environment:
 resolution: workspace
 
 dependencies:
-  affinidi_tdk_consumer_auth_provider: ^5.0.2
+  affinidi_tdk_consumer_auth_provider: ^5.0.3
   base_codecs: ^1.0.1
   ssi: ^3.9.7

@@ -1,6 +1,6 @@
 name: affinidi_tdk_consumer_auth_provider
 description: Auth provider that allows creating consumer scoped tokens to access Affinidi Vault services
-version: 5.0.2
+version: 5.0.3
 repository: https://github.com/affinidi/affinidi-tdk-dart
 environment:
   sdk: ^3.8.0
