@@ -20,7 +20,7 @@ dependencies:
   http_mock_adapter: ^0.6.1
   meta: ^1.15.0
   path: ^1.9.0
-  ssi: ^3.3.0
+  ssi: ^3.9.7
 dev_dependencies:
   affinidi_tdk_test_utilities: ^2.0.0
   build_runner: ^2.4.15
