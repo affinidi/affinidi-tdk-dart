@@ -65,6 +65,70 @@ void main() {
       });
     });
 
+    group('When granting profile access fails on the server', () {
+      DioException errorResponse(int statusCode, String name) => DioException(
+        requestOptions: RequestOptions(path: '/v1/authz/vfs/access'),
+        response: Response(
+          requestOptions: RequestOptions(path: '/v1/authz/vfs/access'),
+          statusCode: statusCode,
+          data: <String, dynamic>{'name': name},
+        ),
+      );
+
+      void updateAccessThrows(DioException error) {
+        when(
+          () => mockConsumerAuthzApi.updateAccessVfs(
+            granteeDid: any(named: 'granteeDid'),
+            updateAccessInput: any(named: 'updateAccessInput'),
+            cancelToken: any(named: 'cancelToken'),
+            headers: any(named: 'headers'),
+            extra: any(named: 'extra'),
+            validateStatus: any(named: 'validateStatus'),
+            onSendProgress: any(named: 'onSendProgress'),
+            onReceiveProgress: any(named: 'onReceiveProgress'),
+          ),
+        ).thenThrow(error);
+      }
+
+      test('it throws instead of reporting success', () async {
+        updateAccessThrows(errorResponse(403, 'ForbiddenError'));
+
+        await expectLater(
+          // ignore: deprecated_member_use_from_same_package
+          () => iamApiService.grantAccessVfs(
+            granteeDid: IamApiServiceFixtures.testGranteeDid,
+            permissions: Permissions.read,
+          ),
+          throwsA(
+            isA<TdkException>().having(
+              (e) => e.code,
+              'code',
+              'unable_to_grant_access',
+            ),
+          ),
+        );
+      });
+
+      test('it still reports an existing grant as already granted', () async {
+        updateAccessThrows(errorResponse(409, 'AlreadyExistsError'));
+
+        await expectLater(
+          // ignore: deprecated_member_use_from_same_package
+          () => iamApiService.grantAccessVfs(
+            granteeDid: IamApiServiceFixtures.testGranteeDid,
+            permissions: Permissions.read,
+          ),
+          throwsA(
+            isA<TdkException>().having(
+              (e) => e.code,
+              'code',
+              'unable_to_grant_access_already_granted',
+            ),
+          ),
+        );
+      });
+    });
+
     group('When setting item-level access', () {
       test('it should successfully set items access', () async {
         when(

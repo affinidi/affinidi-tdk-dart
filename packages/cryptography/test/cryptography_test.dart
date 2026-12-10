@@ -14,6 +14,30 @@ void main() {
     cryptographyService = CryptographyService();
   });
 
+  group('When wrapping data with an RSA public key from a JWK', () {
+    Map<String, dynamic> jwkWithModulusBits(int bits) {
+      // An odd value with its top bit set has exactly [bits] bits. It is never
+      // used as a real key: the size check runs first.
+      final bytes = List<int>.filled(bits ~/ 8, 0xff);
+      return {
+        'kty': 'RSA',
+        'alg': 'RSAES_OAEP_SHA_256',
+        'n': base64Url.encode(bytes).replaceAll('=', ''),
+        'e': 'AQAB',
+      };
+    }
+
+    test('it refuses a modulus shorter than 2048 bits', () {
+      expect(
+        () => cryptographyService.encryptWithRsaPublicKeyFromJwk(
+          jwk: jwkWithModulusBits(1024),
+          data: [1, 2, 3],
+        ),
+        throwsArgumentError,
+      );
+    });
+  });
+
   group('createHash', () {
     test('returns a non-empty string for a given input', () {
       final result = cryptographyService.createHash(hashSource: 'client123|{}');

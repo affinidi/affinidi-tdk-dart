@@ -371,6 +371,8 @@ class BaseCryptographyService implements CryptographyServiceInterface {
     return ECPublicKey.raw(pcKey);
   }
 
+  static const _minRsaModulusBits = 2048;
+
   pc.RSAPublicKey _getRsaPublicKeyFromJwk(Map<String, dynamic> jwk) {
     const alg = 'RSAES_OAEP_SHA_256';
 
@@ -386,6 +388,17 @@ class BaseCryptographyService implements CryptographyServiceInterface {
       hex.encode(_base64UrlDecode(jwk['e']! as String)),
       radix: 16,
     );
+
+    // The key comes from the server. A short modulus would wrap the data
+    // under a key that can be factored, so anything below 2048 bits is
+    // refused.
+    if (n.bitLength < _minRsaModulusBits) {
+      throw ArgumentError.value(
+        n.bitLength,
+        'jwk.n',
+        'RSA modulus must be at least $_minRsaModulusBits bits',
+      );
+    }
 
     return pc.RSAPublicKey(n, e);
   }
