@@ -7,6 +7,7 @@ import 'package:ssi/ssi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../affinidi_tdk_vdsp.dart';
+import 'handler_error.dart';
 
 /// Implements the VDSP protocol for a verifier, supporting feature discovery,
 /// data queries, and verification of presentations and credentials.
@@ -243,10 +244,8 @@ class VdspVerifier {
 
             return;
           }
-        } catch (e) {
-          if (onError != null) {
-            (onError as void Function(Object))(e);
-          }
+        } catch (error, stackTrace) {
+          reportHandlerError(onError, error, stackTrace);
         }
       },
       onError: onError,
