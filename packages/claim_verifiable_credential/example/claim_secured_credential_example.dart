@@ -47,7 +47,7 @@ Future<void> main() async {
 
     // In a real application this code would come from a secure source
     const txCode = '123456'; // Example code, don't use this code in production
-    print('Using transaction code: $txCode');
+    print('Using the transaction code.');
 
     print('Claiming credential...');
     final credential = await claimVerifiableCredentialService.claimCredential(

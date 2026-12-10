@@ -20,5 +20,6 @@ void main() async {
 
   final consumerAuthProvider = ConsumerAuthProvider(signer: didSigner);
   final token = await consumerAuthProvider.fetchConsumerToken();
-  print('token: $token');
+  // Do not print the token: it is a bearer credential.
+  print('Obtained a consumer token (${token.length} characters).');
 }

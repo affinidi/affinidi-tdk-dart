@@ -230,6 +230,8 @@ class VdipHolder {
     }
 
     final body = switchContextMessage.switchContext;
+    _checkBaseIssuerUrl(body.baseIssuerUrl);
+
     final requestJwt = await _buildRequestJwt(
       nonce: body.nonce,
       threadId: threadId,
@@ -237,6 +239,28 @@ class VdipHolder {
     );
 
     return '${body.baseIssuerUrl}/vdip/issuance?token=$requestJwt';
+  }
+
+  static const _loopbackHosts = {'localhost', '127.0.0.1', '::1'};
+
+  /// The issuer names [baseIssuerUrl] and the app opens the URL built from
+  /// it, so accept only a web address: https, or http on this machine for
+  /// local development. Anything else, such as a file path or an app link,
+  /// throws a [StateError].
+  static void _checkBaseIssuerUrl(String baseIssuerUrl) {
+    final uri = Uri.tryParse(baseIssuerUrl);
+    final isWebAddress =
+        uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'https' ||
+            (uri.scheme == 'http' && _loopbackHosts.contains(uri.host)));
+
+    if (!isWebAddress) {
+      throw StateError(
+        'Switch context base_issuer_url must be an https URL, '
+        'or http on localhost: $baseIssuerUrl',
+      );
+    }
   }
 
   Future<String> _buildRequestJwt({
