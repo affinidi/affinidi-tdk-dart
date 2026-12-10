@@ -32,6 +32,7 @@ void main() {
       group('with ${testCase['name']} curve', () {
         late DidSigner signer;
         late DidSignerAdapter signerAdapter;
+        late DidKeyManager didManager;
 
         setUp(() async {
           final keyStore = InMemoryKeyStore();
@@ -40,7 +41,7 @@ void main() {
             keyType: testCase['keyType'] as KeyType,
           );
 
-          final didManager = DidKeyManager(
+          didManager = DidKeyManager(
             wallet: wallet,
             store: InMemoryDidStore(),
           );
@@ -111,6 +112,67 @@ void main() {
 
           expect(header['alg'], equals(testCase['expectedAlg']));
           expect(header['kid'], isNotNull);
+        });
+
+        test('decodeAndVerify accepts a JWT signed by the holder key', () async {
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': 'did:example:123',
+          }, signerAdapter);
+
+          final decoded = JwtHelper.decodeAndVerify(
+            serializedJwt: jwt,
+            holderDidDocument: await didManager.getDidDocument(),
+          );
+
+          expect(decoded.isVerified, isTrue);
+          expect(decoded.payload['sub'], equals('did:example:123'));
+        });
+
+        test('decodeAndVerify rejects a payload changed after signing', () async {
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': 'did:example:123',
+          }, signerAdapter);
+          final [header, _, signature] = jwt.split('.');
+          final changed = base64Url
+              .encode(utf8.encode(json.encode({'sub': 'did:example:456'})))
+              .replaceAll('=', '');
+          final holderDocument = await didManager.getDidDocument();
+
+          expect(
+            () => JwtHelper.decodeAndVerify(
+              serializedJwt: '$header.$changed.$signature',
+              holderDidDocument: holderDocument,
+            ),
+            throwsA(anything),
+          );
+        });
+
+        test('decodeAndVerify rejects a JWT signed by another key', () async {
+          final otherWallet = PersistentWallet(InMemoryKeyStore());
+          final otherKey = await otherWallet.generateKey(
+            keyType: testCase['keyType'] as KeyType,
+          );
+          final otherManager = DidKeyManager(
+            wallet: otherWallet,
+            store: InMemoryDidStore(),
+          );
+          await otherManager.addVerificationMethod(otherKey.id);
+          final otherSigner = await otherManager.getSigner(
+            otherManager.assertionMethod.first,
+            signatureScheme: testCase['signatureScheme'] as SignatureScheme,
+          );
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': 'did:example:123',
+          }, DidSignerAdapter(otherSigner));
+          final holderDocument = await didManager.getDidDocument();
+
+          expect(
+            () => JwtHelper.decodeAndVerify(
+              serializedJwt: jwt,
+              holderDidDocument: holderDocument,
+            ),
+            throwsA(anything),
+          );
         });
 
         test('should produce valid signature that can be verified', () async {
