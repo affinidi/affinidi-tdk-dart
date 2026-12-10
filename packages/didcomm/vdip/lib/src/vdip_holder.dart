@@ -5,6 +5,7 @@ import 'package:ssi/ssi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../affinidi_tdk_vdip.dart';
+import 'handler_error.dart';
 
 /// Implements the VDIP protocol for a holder, supporting feature discovery and credential issuance flows.
 class VdipHolder {
@@ -144,72 +145,76 @@ class VdipHolder {
   }) {
     return mediatorClient.listenForIncomingMessages(
       (message) async {
-        final unpacked = await DidcommMessage.unpackToPlainTextMessage(
-          message: message,
-          recipientDidManager: didManager,
-          expectedMessageWrappingTypes: [
-            MessageWrappingType.authcryptPlaintext,
-            MessageWrappingType.authcryptSignPlaintext,
-            MessageWrappingType.anoncryptSignPlaintext,
-            MessageWrappingType.anoncryptAuthcryptPlaintext,
-          ],
-        );
-
-        final plainTextJson = unpacked.toJson();
-
-        if (onFeatureQuery != null &&
-            unpacked.type == QueryMessage.messageType) {
-          onFeatureQuery(QueryMessage.fromJson(plainTextJson));
-
-          return;
-        }
-
-        if (onSwitchContext != null &&
-            unpacked.type == VdipSwitchContextMessage.messageType) {
-          onSwitchContext(
-            VdipSwitchContextMessage(
-              id: unpacked.id,
-              to: unpacked.to,
-              createdTime: unpacked.createdTime,
-              expiresTime: unpacked.expiresTime,
-              body: unpacked.body,
-              threadId: unpacked.threadId,
-              attachments: unpacked.attachments,
-            ),
+        try {
+          final unpacked = await DidcommMessage.unpackToPlainTextMessage(
+            message: message,
+            recipientDidManager: didManager,
+            expectedMessageWrappingTypes: [
+              MessageWrappingType.authcryptPlaintext,
+              MessageWrappingType.authcryptSignPlaintext,
+              MessageWrappingType.anoncryptSignPlaintext,
+              MessageWrappingType.anoncryptAuthcryptPlaintext,
+            ],
           );
 
-          return;
-        }
+          final plainTextJson = unpacked.toJson();
 
-        if (unpacked.type == VdipIssuedCredentialMessage.messageType) {
-          onCredentialsIssuanceResponse(
-            VdipIssuedCredentialMessage(
-              id: unpacked.id,
-              body: unpacked.body,
-              from: unpacked.from,
-              to: unpacked.to,
-              createdTime: unpacked.createdTime,
-              expiresTime: unpacked.expiresTime,
-              threadId: unpacked.threadId,
-              attachments: unpacked.attachments,
-            ),
-          );
+          if (onFeatureQuery != null &&
+              unpacked.type == QueryMessage.messageType) {
+            onFeatureQuery(QueryMessage.fromJson(plainTextJson));
 
-          return;
-        }
+            return;
+          }
 
-        if (onDiscloseMessage != null &&
-            unpacked.type == DiscloseMessage.messageType) {
-          onDiscloseMessage(DiscloseMessage.fromJson(plainTextJson));
+          if (onSwitchContext != null &&
+              unpacked.type == VdipSwitchContextMessage.messageType) {
+            onSwitchContext(
+              VdipSwitchContextMessage(
+                id: unpacked.id,
+                to: unpacked.to,
+                createdTime: unpacked.createdTime,
+                expiresTime: unpacked.expiresTime,
+                body: unpacked.body,
+                threadId: unpacked.threadId,
+                attachments: unpacked.attachments,
+              ),
+            );
 
-          return;
-        }
+            return;
+          }
 
-        if (onProblemReport != null &&
-            unpacked.type == ProblemReportMessage.messageType) {
-          onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+          if (unpacked.type == VdipIssuedCredentialMessage.messageType) {
+            onCredentialsIssuanceResponse(
+              VdipIssuedCredentialMessage(
+                id: unpacked.id,
+                body: unpacked.body,
+                from: unpacked.from,
+                to: unpacked.to,
+                createdTime: unpacked.createdTime,
+                expiresTime: unpacked.expiresTime,
+                threadId: unpacked.threadId,
+                attachments: unpacked.attachments,
+              ),
+            );
 
-          return;
+            return;
+          }
+
+          if (onDiscloseMessage != null &&
+              unpacked.type == DiscloseMessage.messageType) {
+            onDiscloseMessage(DiscloseMessage.fromJson(plainTextJson));
+
+            return;
+          }
+
+          if (onProblemReport != null &&
+              unpacked.type == ProblemReportMessage.messageType) {
+            onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+
+            return;
+          }
+        } catch (error, stackTrace) {
+          reportHandlerError(onError, error, stackTrace);
         }
       },
       onError: onError,

@@ -5,6 +5,7 @@ import 'package:ssi/ssi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../affinidi_tdk_vdip.dart';
+import 'handler_error.dart';
 
 /// Implements the VDIP protocol for an issuer, handling feature disclosure queries and credential issuance requests.
 class VdipIssuer {
@@ -150,73 +151,77 @@ class VdipIssuer {
   }) {
     return mediatorClient.listenForIncomingMessages(
       (message) async {
-        final unpacked = await DidcommMessage.unpackToPlainTextMessage(
-          message: message,
-          recipientDidManager: didManager,
-          expectedMessageWrappingTypes: [
-            MessageWrappingType.authcryptPlaintext,
-            MessageWrappingType.anoncryptSignPlaintext,
-            MessageWrappingType.authcryptSignPlaintext,
-            MessageWrappingType.anoncryptAuthcryptPlaintext,
-          ],
-        );
+        try {
+          final unpacked = await DidcommMessage.unpackToPlainTextMessage(
+            message: message,
+            recipientDidManager: didManager,
+            expectedMessageWrappingTypes: [
+              MessageWrappingType.authcryptPlaintext,
+              MessageWrappingType.anoncryptSignPlaintext,
+              MessageWrappingType.authcryptSignPlaintext,
+              MessageWrappingType.anoncryptAuthcryptPlaintext,
+            ],
+          );
 
-        final plainTextJson = unpacked.toJson();
+          final plainTextJson = unpacked.toJson();
 
-        if (onFeatureQuery != null &&
-            unpacked.type == QueryMessage.messageType) {
-          onFeatureQuery(QueryMessage.fromJson(plainTextJson));
+          if (onFeatureQuery != null &&
+              unpacked.type == QueryMessage.messageType) {
+            onFeatureQuery(QueryMessage.fromJson(plainTextJson));
 
-          return;
-        }
-
-        // Add fields to callback, assertion validity
-        if (unpacked.type == VdipRequestIssuanceMessage.messageType) {
-          final plainTextMessage = PlainTextMessage.fromJson(plainTextJson);
-
-          final requestIssuanceMessageBody =
-              VdipRequestIssuanceMessageBody.fromJson(plainTextMessage.body!);
-
-          final challenge = requestIssuanceMessageBody.challenge;
-
-          final isRequestForSpecificHolder =
-              requestIssuanceMessageBody.holderDid != null;
-
-          if (isRequestForSpecificHolder) {
-            final assertion = requestIssuanceMessageBody.assertion!;
-            final holderDid = requestIssuanceMessageBody.holderDid!;
-
-            final vcIssuerDidDocument = await didManager.getDidDocument();
-
-            final assertionValidationResult = await _isAssertionValid(
-              jwsAssertion: assertion,
-              holderDid: holderDid,
-              proposalId: requestIssuanceMessageBody.proposalId,
-              vcIssuerDid: vcIssuerDidDocument.id,
-            );
-
-            onRequestToIssueCredential(
-              holderDidFromAssertion: holderDid,
-              assertionValidationResult: assertionValidationResult,
-              message: plainTextMessage,
-              challenge: challenge,
-            );
             return;
           }
 
-          onRequestToIssueCredential(
-            message: plainTextMessage,
-            challenge: challenge,
-          );
+          // Add fields to callback, assertion validity
+          if (unpacked.type == VdipRequestIssuanceMessage.messageType) {
+            final plainTextMessage = PlainTextMessage.fromJson(plainTextJson);
 
-          return;
-        }
+            final requestIssuanceMessageBody =
+                VdipRequestIssuanceMessageBody.fromJson(plainTextMessage.body!);
 
-        if (onProblemReport != null &&
-            unpacked.type == ProblemReportMessage.messageType) {
-          onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+            final challenge = requestIssuanceMessageBody.challenge;
 
-          return;
+            final isRequestForSpecificHolder =
+                requestIssuanceMessageBody.holderDid != null;
+
+            if (isRequestForSpecificHolder) {
+              final assertion = requestIssuanceMessageBody.assertion!;
+              final holderDid = requestIssuanceMessageBody.holderDid!;
+
+              final vcIssuerDidDocument = await didManager.getDidDocument();
+
+              final assertionValidationResult = await _isAssertionValid(
+                jwsAssertion: assertion,
+                holderDid: holderDid,
+                proposalId: requestIssuanceMessageBody.proposalId,
+                vcIssuerDid: vcIssuerDidDocument.id,
+              );
+
+              onRequestToIssueCredential(
+                holderDidFromAssertion: holderDid,
+                assertionValidationResult: assertionValidationResult,
+                message: plainTextMessage,
+                challenge: challenge,
+              );
+              return;
+            }
+
+            onRequestToIssueCredential(
+              message: plainTextMessage,
+              challenge: challenge,
+            );
+
+            return;
+          }
+
+          if (onProblemReport != null &&
+              unpacked.type == ProblemReportMessage.messageType) {
+            onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+
+            return;
+          }
+        } catch (error, stackTrace) {
+          reportHandlerError(onError, error, stackTrace);
         }
       },
       onError: onError,

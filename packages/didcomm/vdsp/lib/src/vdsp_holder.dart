@@ -8,6 +8,7 @@ import 'package:ssi/ssi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../affinidi_tdk_vdsp.dart';
+import 'handler_error.dart';
 
 /// Implements the VDSP protocol for a holder, supporting feature discovery, credential filtering, and data sharing.
 class VdspHolder {
@@ -185,64 +186,68 @@ class VdspHolder {
   }) {
     return mediatorClient.listenForIncomingMessages(
       (message) async {
-        final unpacked = await DidcommMessage.unpackToPlainTextMessage(
-          message: message,
-          recipientDidManager: didManager,
-          expectedMessageWrappingTypes: [
-            MessageWrappingType.authcryptPlaintext,
-            MessageWrappingType.anoncryptSignPlaintext,
-            MessageWrappingType.authcryptSignPlaintext,
-            MessageWrappingType.anoncryptAuthcryptPlaintext,
-          ],
-        );
-
-        final plainTextJson = unpacked.toJson();
-
-        if (onFeatureQuery != null &&
-            unpacked.type == QueryMessage.messageType) {
-          onFeatureQuery(QueryMessage.fromJson(plainTextJson));
-
-          return;
-        }
-
-        if (unpacked.type == VdspQueryDataMessage.messageType) {
-          onDataRequest(
-            VdspQueryDataMessage(
-              id: unpacked.id,
-              from: unpacked.from,
-              to: unpacked.to,
-              createdTime: unpacked.createdTime,
-              expiresTime: unpacked.expiresTime,
-              body: unpacked.body,
-              threadId: unpacked.threadId,
-            ),
+        try {
+          final unpacked = await DidcommMessage.unpackToPlainTextMessage(
+            message: message,
+            recipientDidManager: didManager,
+            expectedMessageWrappingTypes: [
+              MessageWrappingType.authcryptPlaintext,
+              MessageWrappingType.anoncryptSignPlaintext,
+              MessageWrappingType.authcryptSignPlaintext,
+              MessageWrappingType.anoncryptAuthcryptPlaintext,
+            ],
           );
 
-          return;
-        }
+          final plainTextJson = unpacked.toJson();
 
-        if (onDataProcessingResult != null &&
-            unpacked.type == VdspDataProcessingResultMessage.messageType) {
-          onDataProcessingResult(
-            VdspDataProcessingResultMessage(
-              id: unpacked.id,
-              from: unpacked.from,
-              to: unpacked.to,
-              createdTime: unpacked.createdTime,
-              expiresTime: unpacked.expiresTime,
-              body: unpacked.body,
-              threadId: unpacked.threadId,
-            ),
-          );
+          if (onFeatureQuery != null &&
+              unpacked.type == QueryMessage.messageType) {
+            onFeatureQuery(QueryMessage.fromJson(plainTextJson));
 
-          return;
-        }
+            return;
+          }
 
-        if (onProblemReport != null &&
-            unpacked.type == ProblemReportMessage.messageType) {
-          onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+          if (unpacked.type == VdspQueryDataMessage.messageType) {
+            onDataRequest(
+              VdspQueryDataMessage(
+                id: unpacked.id,
+                from: unpacked.from,
+                to: unpacked.to,
+                createdTime: unpacked.createdTime,
+                expiresTime: unpacked.expiresTime,
+                body: unpacked.body,
+                threadId: unpacked.threadId,
+              ),
+            );
 
-          return;
+            return;
+          }
+
+          if (onDataProcessingResult != null &&
+              unpacked.type == VdspDataProcessingResultMessage.messageType) {
+            onDataProcessingResult(
+              VdspDataProcessingResultMessage(
+                id: unpacked.id,
+                from: unpacked.from,
+                to: unpacked.to,
+                createdTime: unpacked.createdTime,
+                expiresTime: unpacked.expiresTime,
+                body: unpacked.body,
+                threadId: unpacked.threadId,
+              ),
+            );
+
+            return;
+          }
+
+          if (onProblemReport != null &&
+              unpacked.type == ProblemReportMessage.messageType) {
+            onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+
+            return;
+          }
+        } catch (error, stackTrace) {
+          reportHandlerError(onError, error, stackTrace);
         }
       },
       onError: onError,
