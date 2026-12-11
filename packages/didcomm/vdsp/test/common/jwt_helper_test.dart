@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:affinidi_tdk_didcomm_mediator_client/src/common/did_signer_adapter.dart';
 import 'package:affinidi_tdk_didcomm_mediator_client/src/common/jwt_helper.dart';
+import 'package:selective_disclosure_jwt/selective_disclosure_jwt.dart'
+    show Signer;
 import 'package:ssi/ssi.dart';
 import 'package:test/test.dart';
 
@@ -26,6 +29,18 @@ void main() {
         'signatureScheme': SignatureScheme.ed25519,
         'expectedAlg': 'Ed25519',
       },
+      {
+        'name': 'P-521',
+        'keyType': KeyType.p521,
+        'signatureScheme': SignatureScheme.ecdsa_p521_sha512,
+        'expectedAlg': 'ES512',
+      },
+      {
+        'name': 'secp256k1',
+        'keyType': KeyType.secp256k1,
+        'signatureScheme': SignatureScheme.ecdsa_secp256k1_sha256,
+        'expectedAlg': 'ES256K',
+      },
     ];
 
     for (final testCase in testCases) {
@@ -41,10 +56,7 @@ void main() {
             keyType: testCase['keyType'] as KeyType,
           );
 
-          didManager = DidKeyManager(
-            wallet: wallet,
-            store: InMemoryDidStore(),
-          );
+          didManager = DidKeyManager(wallet: wallet, store: InMemoryDidStore());
 
           await didManager.addVerificationMethod(keyPair.id);
 
@@ -114,38 +126,52 @@ void main() {
           expect(header['kid'], isNotNull);
         });
 
-        test('decodeAndVerify accepts a JWT signed by the holder key', () async {
-          final jwt = await JwtHelper.createAndSignJwt({
-            'sub': 'did:example:123',
-          }, signerAdapter);
+        test(
+          'decodeAndVerify accepts a JWT signed by the holder key',
+          () async {
+            final jwt = await JwtHelper.createAndSignJwt({
+              'sub': 'did:example:123',
+            }, signerAdapter);
 
-          final decoded = JwtHelper.decodeAndVerify(
-            serializedJwt: jwt,
-            holderDidDocument: await didManager.getDidDocument(),
-          );
+            final decoded = JwtHelper.decodeAndVerify(
+              serializedJwt: jwt,
+              holderDidDocument: await didManager.getDidDocument(),
+            );
 
-          expect(decoded.isVerified, isTrue);
-          expect(decoded.payload['sub'], equals('did:example:123'));
-        });
+            expect(decoded.isVerified, isTrue);
+            expect(decoded.payload['sub'], equals('did:example:123'));
+          },
+        );
 
-        test('decodeAndVerify rejects a payload changed after signing', () async {
-          final jwt = await JwtHelper.createAndSignJwt({
-            'sub': 'did:example:123',
-          }, signerAdapter);
-          final [header, _, signature] = jwt.split('.');
-          final changed = base64Url
-              .encode(utf8.encode(json.encode({'sub': 'did:example:456'})))
-              .replaceAll('=', '');
-          final holderDocument = await didManager.getDidDocument();
+        test(
+          'decodeAndVerify rejects a payload changed after signing',
+          () async {
+            final jwt = await JwtHelper.createAndSignJwt({
+              'sub': 'did:example:123',
+            }, signerAdapter);
+            final [header, payload, signature] = jwt.split('.');
+            final claims =
+                json.decode(
+                      utf8.decode(
+                        base64Url.decode(base64Url.normalize(payload)),
+                      ),
+                    )
+                    as Map<String, dynamic>;
+            claims['sub'] = 'did:example:456';
+            final changed = base64Url
+                .encode(utf8.encode(json.encode(claims)))
+                .replaceAll('=', '');
+            final holderDocument = await didManager.getDidDocument();
 
-          expect(
-            () => JwtHelper.decodeAndVerify(
-              serializedJwt: '$header.$changed.$signature',
-              holderDidDocument: holderDocument,
-            ),
-            throwsA(anything),
-          );
-        });
+            expect(
+              () => JwtHelper.decodeAndVerify(
+                serializedJwt: '$header.$changed.$signature',
+                holderDidDocument: holderDocument,
+              ),
+              throwsA(_ssiError(SsiExceptionType.failedIntegrityVerification)),
+            );
+          },
+        );
 
         test('decodeAndVerify rejects a JWT signed by another key', () async {
           final otherWallet = PersistentWallet(InMemoryKeyStore());
@@ -171,9 +197,64 @@ void main() {
               serializedJwt: jwt,
               holderDidDocument: holderDocument,
             ),
-            throwsA(anything),
+            throwsA(_ssiError(SsiExceptionType.verificationMethodNotFound)),
+          );
+
+          // The same JWT, presented under the holder's own kid.
+          final holderJwt = await JwtHelper.createAndSignJwt({
+            'sub': 'did:example:123',
+          }, signerAdapter);
+          final header = _header(jwt)..['kid'] = _header(holderJwt)['kid'];
+
+          expect(
+            () => JwtHelper.decodeAndVerify(
+              serializedJwt: _withHeader(jwt, header),
+              holderDidDocument: holderDocument,
+            ),
+            throwsA(_ssiError(SsiExceptionType.failedIntegrityVerification)),
           );
         });
+
+        test(
+          'decodeAndVerify rejects an alg that does not match the key',
+          () async {
+            final jwt = await JwtHelper.createAndSignJwt({
+              'sub': 'did:example:123',
+            }, signerAdapter);
+            final header = _header(jwt);
+            header['alg'] = header['alg'] == 'ES256' ? 'ES384' : 'ES256';
+            final holderDocument = await didManager.getDidDocument();
+
+            expect(
+              () => JwtHelper.decodeAndVerify(
+                serializedJwt: _withHeader(jwt, header),
+                holderDidDocument: holderDocument,
+              ),
+              throwsA(_ssiError(SsiExceptionType.unsupportedSignatureScheme)),
+            );
+          },
+        );
+
+        test(
+          'decodeAndVerify rejects a kid that is not a key of the holder',
+          () async {
+            final jwt = await JwtHelper.createAndSignJwt({
+              'sub': 'did:example:123',
+            }, signerAdapter);
+            final header = _header(jwt);
+            final fragment = (header['kid'] as String).split('#').last;
+            header['kid'] = 'did:example:another#$fragment';
+            final holderDocument = await didManager.getDidDocument();
+
+            expect(
+              () => JwtHelper.decodeAndVerify(
+                serializedJwt: _withHeader(jwt, header),
+                holderDidDocument: holderDocument,
+              ),
+              throwsA(_ssiError(SsiExceptionType.verificationMethodNotFound)),
+            );
+          },
+        );
 
         test('should produce valid signature that can be verified', () async {
           final claims = {
@@ -204,5 +285,183 @@ void main() {
         });
       });
     }
+
+    group('with a holder that has two keys', () {
+      const holderDid = 'did:example:holder';
+      late DidSigner firstSigner;
+      late DidSigner secondSigner;
+      late DidSigner thirdSigner;
+
+      // A P-256 key and an Ed25519 key, listed with relative ids, as did:peer
+      // and did:web documents often do.
+      late DidDocument twoKeyDocument;
+      // Two P-256 keys.
+      late DidDocument twoSameTypeKeysDocument;
+
+      setUp(() async {
+        final wallet = PersistentWallet(InMemoryKeyStore());
+        final p256 = await wallet.generateKey(keyType: KeyType.p256);
+        final ed25519 = await wallet.generateKey(keyType: KeyType.ed25519);
+        final otherP256 = await wallet.generateKey(keyType: KeyType.p256);
+
+        Future<Map<String, dynamic>> jwkOf(String keyId) async {
+          final publicKey = await wallet.getPublicKey(keyId);
+          final document = DidKey.generateDocument(publicKey);
+          return Map<String, dynamic>.from(
+            document.verificationMethod.first.asJwk().toJson(),
+          );
+        }
+
+        Map<String, dynamic> method(String id, Map<String, dynamic> jwk) => {
+          'id': id,
+          'type': 'JsonWebKey2020',
+          'controller': holderDid,
+          'publicKeyJwk': jwk,
+        };
+
+        twoKeyDocument = DidDocument.fromJson({
+          '@context': ['https://www.w3.org/ns/did/v1'],
+          'id': holderDid,
+          'verificationMethod': [
+            method('#key-1', await jwkOf(p256.id)),
+            method('#key-2', await jwkOf(ed25519.id)),
+          ],
+          'authentication': ['#key-1', '#key-2'],
+          'assertionMethod': ['#key-1', '#key-2'],
+        });
+
+        twoSameTypeKeysDocument = DidDocument.fromJson({
+          '@context': ['https://www.w3.org/ns/did/v1'],
+          'id': holderDid,
+          'verificationMethod': [
+            method('#key-1', await jwkOf(p256.id)),
+            method('#key-3', await jwkOf(otherP256.id)),
+          ],
+          'authentication': ['#key-1', '#key-3'],
+          'assertionMethod': ['#key-1', '#key-3'],
+        });
+
+        firstSigner = DidSigner(
+          did: holderDid,
+          didKeyId: '$holderDid#key-1',
+          keyPair: await wallet.getKeyPair(p256.id),
+          signatureScheme: SignatureScheme.ecdsa_p256_sha256,
+        );
+        secondSigner = DidSigner(
+          did: holderDid,
+          didKeyId: '$holderDid#key-2',
+          keyPair: await wallet.getKeyPair(ed25519.id),
+          signatureScheme: SignatureScheme.ed25519,
+        );
+        thirdSigner = DidSigner(
+          did: holderDid,
+          didKeyId: '$holderDid#key-3',
+          keyPair: await wallet.getKeyPair(otherP256.id),
+          signatureScheme: SignatureScheme.ecdsa_p256_sha256,
+        );
+      });
+
+      test(
+        'decodeAndVerify uses the key the kid names, not the first key',
+        () async {
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': holderDid,
+          }, DidSignerAdapter(secondSigner));
+
+          final decoded = JwtHelper.decodeAndVerify(
+            serializedJwt: jwt,
+            holderDidDocument: twoKeyDocument,
+          );
+
+          expect(decoded.isVerified, isTrue);
+        },
+      );
+
+      test(
+        'decodeAndVerify rejects a kid pointing at a key that did not sign',
+        () async {
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': holderDid,
+          }, DidSignerAdapter(thirdSigner));
+          final header = _header(jwt)..['kid'] = '$holderDid#key-1';
+
+          expect(
+            () => JwtHelper.decodeAndVerify(
+              serializedJwt: _withHeader(jwt, header),
+              holderDidDocument: twoSameTypeKeysDocument,
+            ),
+            throwsA(_ssiError(SsiExceptionType.failedIntegrityVerification)),
+          );
+        },
+      );
+
+      test(
+        'decodeAndVerify accepts no kid when one key fits the alg',
+        () async {
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': holderDid,
+          }, _NoKidSigner(DidSignerAdapter(firstSigner)));
+
+          expect(_header(jwt).containsKey('kid'), isFalse);
+
+          final decoded = JwtHelper.decodeAndVerify(
+            serializedJwt: jwt,
+            holderDidDocument: twoKeyDocument,
+          );
+
+          expect(decoded.isVerified, isTrue);
+        },
+      );
+
+      test(
+        'decodeAndVerify rejects no kid when two keys fit the alg',
+        () async {
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': holderDid,
+          }, _NoKidSigner(DidSignerAdapter(firstSigner)));
+
+          expect(
+            () => JwtHelper.decodeAndVerify(
+              serializedJwt: jwt,
+              holderDidDocument: twoSameTypeKeysDocument,
+            ),
+            throwsA(_ssiError(SsiExceptionType.verificationMethodNotFound)),
+          );
+        },
+      );
+    });
   });
+}
+
+Matcher _ssiError(SsiExceptionType type) =>
+    isA<SsiException>().having((e) => e.code, 'code', type.code);
+
+Map<String, dynamic> _header(String jwt) =>
+    json.decode(
+          utf8.decode(base64Url.decode(base64Url.normalize(jwt.split('.')[0]))),
+        )
+        as Map<String, dynamic>;
+
+String _withHeader(String jwt, Map<String, dynamic> header) {
+  final [_, payload, signature] = jwt.split('.');
+  final encoded = base64Url
+      .encode(utf8.encode(json.encode(header)))
+      .replaceAll('=', '');
+  return '$encoded.$payload.$signature';
+}
+
+/// Signs like the wrapped signer, but leaves the kid out of the JWT header.
+class _NoKidSigner implements Signer {
+  _NoKidSigner(this._inner);
+
+  final Signer _inner;
+
+  @override
+  String get algIanaName => _inner.algIanaName;
+
+  @override
+  String? get keyId => null;
+
+  @override
+  Future<Uint8List> sign(Uint8List input) => _inner.sign(input);
 }
