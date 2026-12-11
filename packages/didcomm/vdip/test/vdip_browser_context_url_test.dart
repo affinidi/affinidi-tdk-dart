@@ -46,10 +46,26 @@ void main() {
       'javascript:alert(1)',
       'myapp://callback',
       'issuer.example',
+      'https://user:secret@issuer.example',
+      'https://issuer.example/?next=elsewhere',
+      'https://issuer.example/#fragment',
     ]) {
       test('refuses $url', () {
         expect(build(url), throwsStateError);
       });
     }
+
+    test('its error does not repeat the URL', () {
+      expect(
+        build('file:///private-path'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            isNot(contains('private-path')),
+          ),
+        ),
+      );
+    });
   });
 }

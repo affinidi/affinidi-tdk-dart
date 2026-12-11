@@ -245,20 +245,24 @@ class VdipHolder {
 
   /// The issuer names [baseIssuerUrl] and the app opens the URL built from
   /// it, so accept only a web address: https, or http on this machine for
-  /// local development. Anything else, such as a file path or an app link,
-  /// throws a [StateError].
+  /// local development, with no user info, query or fragment. Anything else,
+  /// such as a file path or an app link, throws a [StateError].
   static void _checkBaseIssuerUrl(String baseIssuerUrl) {
     final uri = Uri.tryParse(baseIssuerUrl);
     final isWebAddress =
         uri != null &&
         uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty &&
+        !uri.hasQuery &&
+        !uri.hasFragment &&
         (uri.scheme == 'https' ||
             (uri.scheme == 'http' && _loopbackHosts.contains(uri.host)));
 
     if (!isWebAddress) {
+      // The value comes from the issuer, so the message does not repeat it.
       throw StateError(
-        'Switch context base_issuer_url must be an https URL, '
-        'or http on localhost: $baseIssuerUrl',
+        'Switch context base_issuer_url must be an https URL, or http on '
+        'localhost, with no user info, query or fragment.',
       );
     }
   }
