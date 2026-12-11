@@ -96,6 +96,26 @@ void main() {
         expect(PassphraseViolation.tooCommon.code, equals('too_common'));
       });
     });
+
+    group('and the passphrase holds bytes that are not valid UTF-8', () {
+      test('it still checks the readable part for a common word', () {
+        expect(
+          policy.validate(
+            Uint8List.fromList([...utf8.encode('Password123!'), 0xff]),
+          ),
+          equals(PassphraseViolation.tooCommon),
+        );
+      });
+    });
+
+    group('and the passphrase is very long', () {
+      test('it checks it in linear time', () {
+        final long = 'a${'1' * 100000}B!';
+        final stopwatch = Stopwatch()..start();
+        expect(policy.validate(passphraseBytes(long)), isNull);
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      });
+    });
   });
 
   group('When validating PassphrasePolicy with common passphrases allowed', () {

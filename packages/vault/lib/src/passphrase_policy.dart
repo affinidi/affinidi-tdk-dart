@@ -88,13 +88,9 @@ class PassphrasePolicy {
   /// meets the other rules is removed: digits and symbols at either end, and
   /// the usual look-alike substitutions such as `@` for `a` or `0` for `o`.
   static bool _isCommon(Uint8List passphrase) {
-    final String text;
-    try {
-      text = utf8.decode(passphrase).toLowerCase();
-    } on FormatException {
-      return false;
-    }
-    final middle = text.replaceAll(_decorationAtEnds, '');
+    // Undecodable bytes become U+FFFD, so the check still runs on the rest.
+    final text = utf8.decode(passphrase, allowMalformed: true).toLowerCase();
+    final middle = _trimDecoration(text);
     final core = StringBuffer();
     for (final char in middle.split('')) {
       final letter = _lookAlikes[char] ?? char;
@@ -107,7 +103,26 @@ class PassphrasePolicy {
     return word.length >= 4 && _runs.any((run) => run.contains(word));
   }
 
-  static final _decorationAtEnds = RegExp(r'^[^a-z@$]+|[^a-z]+$');
+  /// Removes digits and symbols from both ends: at the start everything but
+  /// letters, `@` and `$` (look-alikes for `a` and `s`), at the end everything
+  /// but letters. A plain scan, so the cost stays linear in the length.
+  static String _trimDecoration(String text) {
+    var start = 0;
+    while (start < text.length && !_keptAtStart(text.codeUnitAt(start))) {
+      start++;
+    }
+    var end = text.length;
+    while (end > start && !_isLowerLetter(text.codeUnitAt(end - 1))) {
+      end--;
+    }
+    return text.substring(start, end);
+  }
+
+  static bool _isLowerLetter(int unit) => unit >= 0x61 && unit <= 0x7a;
+
+  static bool _keptAtStart(int unit) =>
+      _isLowerLetter(unit) || unit == 0x40 || unit == 0x24;
+
   static final _letter = RegExp('[a-z]');
 
   static const _lookAlikes = {
