@@ -24,8 +24,11 @@ void main() async {
   // Fetch project scoped token
   try {
     final projectScopedToken = await provider.fetchProjectScopedToken();
-    print('Successfully obtained project scoped token:');
-    print(projectScopedToken);
+    // Do not print the token: it is a bearer credential.
+    print(
+      'Successfully obtained a project scoped token '
+      '(${projectScopedToken.length} characters).',
+    );
   } catch (e) {
     print('Error obtaining token: $e');
   }
@@ -41,8 +44,11 @@ void main() async {
       iotaConfigId: env['IOTA_CONFIG_ID']!,
       did: env['DID']!,
     );
-    print('Successfully obtained iota token:');
-    print(iotaToken);
+    // Do not print the token: it is a bearer credential.
+    print(
+      'Successfully obtained an iota token '
+      '(${iotaToken.iotaJwt.length} characters).',
+    );
   } catch (e) {
     print('Error obtaining token: $e');
   }

@@ -183,8 +183,12 @@ Future<void> main() async {
       print('   $verificationUrl');
       print('=' * 80 + '\n');
 
-      /// Opens verification URL in the browser
-      await Process.run('open', [verificationUrl.toString()]);
+      /// Opens verification URL in the browser. The URL comes from the
+      /// issuer, so open it only if it is a web address.
+      final scheme = Uri.parse(verificationUrl).scheme;
+      if (scheme == 'https' || scheme == 'http') {
+        await Process.run('open', [verificationUrl]);
+      }
 
       print(
         'Holder: Sending credential request with nonce from context switch\n',
@@ -301,8 +305,11 @@ Future<HttpServer> startIssuerServer({
   final server = await HttpServer.bind('localhost', 8080);
 
   server.listen((HttpRequest request) async {
-    // Enable CORS for browser requests
-    request.response.headers.add('Access-Control-Allow-Origin', '*');
+    // Enable CORS for the verification page, the only browser caller
+    request.response.headers.add(
+      'Access-Control-Allow-Origin',
+      'http://localhost:8081',
+    );
     request.response.headers.add(
       'Access-Control-Allow-Methods',
       'GET, POST, OPTIONS',
@@ -489,8 +496,6 @@ Future<HttpServer> startVerificationServer() async {
       print('Verification Server: Serving verification page\n');
       print('=' * 80);
       print('BROWSER VERIFICATION PAGE');
-      print('   Please open: http://localhost:8081/verify?token=$token');
-      print('   Or run: open "http://localhost:8081/verify?token=$token"');
       print('   Waiting for user to click Approve or Deny button...');
       print('=' * 80 + '\n');
 
@@ -529,6 +534,10 @@ Future<String> _getVerificationHtml(String token) async {
   final htmlFile = File('example/verification_page.html');
   final htmlTemplate = await htmlFile.readAsString();
 
-  // Replace placeholders with actual values
-  return htmlTemplate.replaceAll('{{NONCE}}', nonce);
+  // Replace placeholders with actual values. The nonce comes from a token
+  // nobody has verified yet, so escape it.
+  return htmlTemplate.replaceAll(
+    '{{NONCE}}',
+    const HtmlEscape().convert(nonce),
+  );
 }
