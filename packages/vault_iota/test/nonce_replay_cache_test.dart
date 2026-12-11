@@ -37,6 +37,40 @@ void main() {
       },
     );
 
+    test(
+      'keeps a nonce with a far-future exp only for maxRequestLifetime',
+      () async {
+        var clock = DateTime.utc(2026, 12, 11);
+        final cache = NonceReplayCache(now: () => clock);
+        final farFuture =
+            clock.add(const Duration(days: 3650)).millisecondsSinceEpoch ~/
+            1000;
+
+        expect(await cache.record('nonce-1', farFuture), isTrue);
+        clock = clock.add(
+          NonceReplayCache.maxRequestLifetime - const Duration(seconds: 1),
+        );
+        expect(await cache.record('nonce-1', farFuture), isFalse);
+        clock = clock.add(const Duration(seconds: 2));
+        expect(await cache.record('nonce-1', farFuture), isTrue);
+      },
+    );
+
+    test('refuses new nonces once maxEntries are held', () async {
+      var clock = DateTime.utc(2026, 12, 11);
+      final cache = NonceReplayCache(now: () => clock);
+      final exp =
+          clock.add(const Duration(minutes: 5)).millisecondsSinceEpoch ~/ 1000;
+
+      for (var i = 0; i < NonceReplayCache.maxEntries; i++) {
+        expect(await cache.record('nonce-$i', exp), isTrue);
+      }
+      expect(await cache.record('one-more', exp), isFalse);
+
+      clock = clock.add(const Duration(minutes: 6));
+      expect(await cache.record('one-more', exp + 3600), isTrue);
+    });
+
     test('does not purge non-expired entries', () async {
       final cache = NonceReplayCache();
 

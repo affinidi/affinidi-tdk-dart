@@ -134,6 +134,17 @@ class VaultDataManagerSharedAccessApiService
           stackTrace,
         );
       }
+
+      // Any other error response means the grant did not happen. Returning
+      // normally here used to tell the caller it had succeeded.
+      Error.throwWithStackTrace(
+        TdkException(
+          message: 'Failed to grant access to $granteeDid',
+          code: TdkExceptionType.unableToGrantAccess.code,
+          originalMessage: e.toString(),
+        ),
+        stackTrace,
+      );
     } on TdkException catch (_) {
       rethrow;
     } catch (e, stackTrace) {
