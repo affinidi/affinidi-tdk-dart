@@ -81,6 +81,25 @@ void main() {
       },
     );
 
+    group(
+      'and a look-alike sits at the very start or end of a common word',
+      () {
+        for (final passphrase in [
+          'Ch4ng3m3!!!!!',
+          'H3ll0!!!!!!!!',
+          'Trustn0!!!!!!',
+          '1L0v3Y0u!!!!!',
+        ]) {
+          test('it returns the too-common violation for $passphrase', () {
+            expect(
+              policy.validate(passphraseBytes(passphrase)),
+              equals(PassphraseViolation.tooCommon),
+            );
+          });
+        }
+      },
+    );
+
     group('and a common word is one of several', () {
       test('it accepts the passphrase', () {
         expect(

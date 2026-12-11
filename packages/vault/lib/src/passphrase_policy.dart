@@ -87,35 +87,64 @@ class PassphrasePolicy {
   /// Whether [passphrase] is a common word or run once the decoration that
   /// meets the other rules is removed: digits and symbols at either end, and
   /// the usual look-alike substitutions such as `@` for `a` or `0` for `o`.
+  ///
+  /// A look-alike right next to the word may be a substituted letter rather
+  /// than decoration (`Ch4ng3m3!!!` is `changeme`, `1L0v3Y0u!` is `iloveyou`),
+  /// so up to [_maxEdgeLookAlikes] of them at each end are also tried as
+  /// letters. That is at most 25 candidates, so the cost stays linear in the
+  /// length.
   static bool _isCommon(Uint8List passphrase) {
     // Undecodable bytes become U+FFFD, so the check still runs on the rest.
     final text = utf8.decode(passphrase, allowMalformed: true).toLowerCase();
-    final middle = _trimDecoration(text);
+    final start = _decorationStart(text);
+    final end = _decorationEnd(text, start);
+    for (var j = 0; j <= _maxEdgeLookAlikes && j <= start; j++) {
+      if (j > 0 && !_lookAlikes.containsKey(text[start - j])) break;
+      for (var k = 0; k <= _maxEdgeLookAlikes && end + k <= text.length; k++) {
+        if (k > 0 && !_lookAlikes.containsKey(text[end + k - 1])) break;
+        if (_isCommonCore(_core(text, start - j, end + k))) return true;
+      }
+    }
+    return false;
+  }
+
+  static const _maxEdgeLookAlikes = 4;
+
+  /// The letters of `text[from, to)` after undoing look-alikes.
+  static String _core(String text, int from, int to) {
     final core = StringBuffer();
-    for (final char in middle.split('')) {
+    for (var i = from; i < to; i++) {
+      final char = text[i];
       final letter = _lookAlikes[char] ?? char;
       if (_letter.hasMatch(letter)) core.write(letter);
     }
-    final word = core.toString();
+    return core.toString();
+  }
+
+  static bool _isCommonCore(String word) {
     if (word.isEmpty) return false;
     if (_commonWords.contains(word)) return true;
     if (word.length >= 4 && word.split('').toSet().length == 1) return true;
     return word.length >= 4 && _runs.any((run) => run.contains(word));
   }
 
-  /// Removes digits and symbols from both ends: at the start everything but
-  /// letters, `@` and `$` (look-alikes for `a` and `s`), at the end everything
-  /// but letters. A plain scan, so the cost stays linear in the length.
-  static String _trimDecoration(String text) {
+  /// Where the word starts once digits and symbols are removed from the front:
+  /// everything but letters, `@` and `$` (look-alikes for `a` and `s`).
+  static int _decorationStart(String text) {
     var start = 0;
     while (start < text.length && !_keptAtStart(text.codeUnitAt(start))) {
       start++;
     }
+    return start;
+  }
+
+  /// Where the word ends once everything but letters is removed from the back.
+  static int _decorationEnd(String text, int start) {
     var end = text.length;
     while (end > start && !_isLowerLetter(text.codeUnitAt(end - 1))) {
       end--;
     }
-    return text.substring(start, end);
+    return end;
   }
 
   static bool _isLowerLetter(int unit) => unit >= 0x61 && unit <= 0x7a;
