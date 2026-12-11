@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 
 import 'package:affinidi_tdk_didcomm_mediator_client/affinidi_tdk_didcomm_mediator_client.dart';
 import 'package:affinidi_tdk_vdip/affinidi_tdk_vdip.dart';
@@ -22,8 +23,10 @@ import '../../../integration_tests/test/test_config.dart';
 /// 8. Holder receives the credential
 ///
 /// Two servers are created:
-/// - Issuer Server (port 8080): Handles verification callbacks
-/// - Verification Server (port 8081): Displays verification UI
+/// - Issuer Server (port 8080): Handles verification callbacks, only from
+///   the Verification Server
+/// - Verification Server (port 8081): Displays verification UI and reports
+///   the user's decision to the Issuer Server
 
 // Run commands below in your terminal to generate keys:
 // openssl ecparam -name prime256v1 -genkey -noout -out example/keys/alice_private_key.pem
@@ -33,6 +36,46 @@ import '../../../integration_tests/test/test_config.dart';
 
 // Storage for pending verification requests
 final Map<String, VerificationRequest> pendingVerifications = {};
+
+/// The header the Verification Server sends its secret in.
+const callbackSecretHeader = 'x-verification-secret';
+
+/// Creates the secret that the Verification Server and the Issuer Server
+/// share. The browser never sees it.
+String newCallbackSecret() {
+  final random = Random.secure();
+  return base64UrlEncode(List<int>.generate(32, (_) => random.nextInt(256)));
+}
+
+/// Whether the [callbackSecretHeader] values are exactly [callbackSecret].
+///
+/// Only the Verification Server knows the secret, so a browser or another
+/// caller cannot report a verification result to the Issuer Server.
+bool isFromVerificationServer(
+  List<String>? headerValues,
+  String callbackSecret,
+) {
+  if (headerValues == null || headerValues.length != 1) {
+    return false;
+  }
+  final presented = utf8.encode(headerValues.single);
+  final expected = utf8.encode(callbackSecret);
+  if (presented.length != expected.length) {
+    return false;
+  }
+  var difference = 0;
+  for (var i = 0; i < expected.length; i++) {
+    difference |= presented[i] ^ expected[i];
+  }
+  return difference == 0;
+}
+
+/// Takes the pending verification for [nonce] out of the store.
+///
+/// Returns null when there is none, or when another callback already took
+/// it, so each verification issues at most one credential.
+VerificationRequest? takePendingVerification(String nonce) =>
+    pendingVerifications.remove(nonce);
 
 class VerificationRequest {
   final String nonce;
@@ -131,12 +174,17 @@ Future<void> main() async {
     clientOptions: const AffinidiClientOptions(),
   );
 
-  // Start servers
+  // Start servers. The Verification Server proves itself to the Issuer
+  // Server with this secret.
+  final callbackSecret = newCallbackSecret();
   final issuerServer = await startIssuerServer(
     vdipIssuer: vdipIssuer,
     issuerSigner: issuerSigner,
+    callbackSecret: callbackSecret,
   );
-  final verificationServer = await startVerificationServer();
+  final verificationServer = await startVerificationServer(
+    callbackSecret: callbackSecret,
+  );
 
   print('\nServers started:');
   print('   - Issuer Server: http://localhost:8080');
@@ -297,6 +345,7 @@ Future<void> main() async {
 Future<HttpServer> startIssuerServer({
   required VdipIssuer vdipIssuer,
   required DidSigner issuerSigner,
+  required String callbackSecret,
 }) async {
   final server = await HttpServer.bind('localhost', 8080);
 
@@ -340,6 +389,18 @@ Future<HttpServer> startIssuerServer({
 
     // Handle verification callback from the verification server
     if (uri.path == '/verification-callback' && request.method == 'POST') {
+      // The result must come from the Verification Server, not from the
+      // browser or any other caller.
+      if (!isFromVerificationServer(
+        request.headers[callbackSecretHeader],
+        callbackSecret,
+      )) {
+        request.response.statusCode = HttpStatus.unauthorized;
+        request.response.write('Unauthorized');
+        await request.response.close();
+        return;
+      }
+
       final body = await request
           .cast<List<int>>()
           .transform(const Utf8Decoder())
@@ -411,6 +472,16 @@ Future<HttpServer> startIssuerServer({
       print('Issuer: Token validated successfully!');
       print('   - Nonce from token: ${validationResult.nonce}\n');
 
+      // Use each verification once. Take it out of the store before issuing,
+      // with no await in between, so a repeated callback cannot issue twice.
+      if (takePendingVerification(nonce) == null) {
+        print('Issuer: Verification already used for nonce: $nonce');
+        request.response.statusCode = HttpStatus.conflict;
+        request.response.write('Verification already used');
+        await request.response.close();
+        return;
+      }
+
       if (verified) {
         print('Issuer: Verification successful! Issuing credential...\n');
         // Issue the credential
@@ -457,9 +528,6 @@ Future<HttpServer> startIssuerServer({
         print('Issuer: Verification denied by user\n');
       }
 
-      // Clean up
-      pendingVerifications.remove(nonce);
-
       request.response.statusCode = HttpStatus.ok;
       request.response.write('OK');
       await request.response.close();
@@ -476,11 +544,40 @@ Future<HttpServer> startIssuerServer({
 }
 
 /// Starts the Verification Server that displays the verification UI
-Future<HttpServer> startVerificationServer() async {
+Future<HttpServer> startVerificationServer({
+  required String callbackSecret,
+}) async {
   final server = await HttpServer.bind('localhost', 8081);
 
   server.listen((HttpRequest request) async {
     final uri = request.uri;
+
+    // The verification page posts the user's decision here. The
+    // Verification Server, not the browser, reports it to the Issuer Server.
+    // A real verification service decides from its own checks.
+    if (uri.path == '/decision' && request.method == 'POST') {
+      final body = await request
+          .cast<List<int>>()
+          .transform(const Utf8Decoder())
+          .join();
+      final data = Uri.splitQueryString(body);
+      final token = data['token'];
+
+      if (token == null) {
+        request.response.statusCode = HttpStatus.badRequest;
+        request.response.write('Missing token');
+        await request.response.close();
+        return;
+      }
+
+      request.response.statusCode = await _reportDecisionToIssuer(
+        token: token,
+        approved: data['verified'] == 'true',
+        callbackSecret: callbackSecret,
+      );
+      await request.response.close();
+      return;
+    }
 
     // Serve the verification page
     if (uri.path == '/verify' && uri.queryParameters.containsKey('token')) {
@@ -507,6 +604,35 @@ Future<HttpServer> startVerificationServer() async {
   });
 
   return server;
+}
+
+/// Reports the user's decision to the Issuer Server with the shared secret,
+/// and returns the Issuer Server's status code.
+Future<int> _reportDecisionToIssuer({
+  required String token,
+  required bool approved,
+  required String callbackSecret,
+}) async {
+  final client = HttpClient();
+  try {
+    final request = await client.postUrl(
+      Uri.parse('http://localhost:8080/verification-callback'),
+    );
+    request.headers.set(callbackSecretHeader, callbackSecret);
+    request.headers.contentType = ContentType(
+      'application',
+      'x-www-form-urlencoded',
+      charset: 'utf-8',
+    );
+    request.write(
+      Uri(queryParameters: {'token': token, 'verified': '$approved'}).query,
+    );
+    final response = await request.close();
+    await response.drain<void>();
+    return response.statusCode;
+  } finally {
+    client.close();
+  }
 }
 
 /// Extracts nonce from JWT token using JwtHelper

@@ -240,7 +240,9 @@
                     throw new Error('No token found in URL');
                 }
 
-                const response = await fetch('http://localhost:8080/verification-callback', {
+                // Report the decision to this page's own server, which passes
+                // it to the issuer.
+                const response = await fetch('/decision', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/x-www-form-urlencoded',
