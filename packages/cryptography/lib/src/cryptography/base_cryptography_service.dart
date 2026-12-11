@@ -372,6 +372,7 @@ class BaseCryptographyService implements CryptographyServiceInterface {
   }
 
   static const _minRsaModulusBits = 2048;
+  static final _minRsaExponent = BigInt.from(65537);
 
   pc.RSAPublicKey _getRsaPublicKeyFromJwk(Map<String, dynamic> jwk) {
     const alg = 'RSAES_OAEP_SHA_256';
@@ -397,6 +398,16 @@ class BaseCryptographyService implements CryptographyServiceInterface {
         n.bitLength,
         'jwk.n',
         'RSA modulus must be at least $_minRsaModulusBits bits',
+      );
+    }
+
+    // NIST SP 800-56B: an odd exponent from 65537 up to 2^256. An exponent
+    // of 1 would leave the data unencrypted.
+    if (e.isEven || e < _minRsaExponent || e.bitLength > 256) {
+      throw ArgumentError.value(
+        e,
+        'jwk.e',
+        'RSA exponent must be odd and from 65537 up to 2^256',
       );
     }
 

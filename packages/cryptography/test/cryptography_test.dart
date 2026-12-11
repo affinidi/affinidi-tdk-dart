@@ -15,7 +15,7 @@ void main() {
   });
 
   group('When wrapping data with an RSA public key from a JWK', () {
-    Map<String, dynamic> jwkWithModulusBits(int bits) {
+    Map<String, dynamic> jwkWithModulusBits(int bits, {String e = 'AQAB'}) {
       // An odd value with its top bit set has exactly [bits] bits. It is never
       // used as a real key: the size check runs first.
       final bytes = List<int>.filled(bits ~/ 8, 0xff);
@@ -23,8 +23,24 @@ void main() {
         'kty': 'RSA',
         'alg': 'RSAES_OAEP_SHA_256',
         'n': base64Url.encode(bytes).replaceAll('=', ''),
-        'e': 'AQAB',
+        'e': e,
       };
+    }
+
+    for (final (exponent, encoded) in [
+      ('1', 'AQ'),
+      ('3', 'Aw'),
+      ('65536', 'AQAA'),
+    ]) {
+      test('it refuses the public exponent $exponent', () {
+        expect(
+          () => cryptographyService.encryptWithRsaPublicKeyFromJwk(
+            jwk: jwkWithModulusBits(2048, e: encoded),
+            data: [1, 2, 3],
+          ),
+          throwsArgumentError,
+        );
+      });
     }
 
     test('it refuses a modulus shorter than 2048 bits', () {
