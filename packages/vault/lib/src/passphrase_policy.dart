@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 /// A rule that a passphrase failed to satisfy.
@@ -12,7 +13,11 @@ enum PassphraseViolation {
   missingNumber('missing_number'),
 
   /// The passphrase does not contain a special character.
-  missingSpecialCharacter('missing_special_character');
+  missingSpecialCharacter('missing_special_character'),
+
+  /// The passphrase is a common one with characters added to meet the other
+  /// rules, such as `Password123!`, or a run of repeated or adjacent keys.
+  tooCommon('too_common');
 
   /// Creates a [PassphraseViolation].
   const PassphraseViolation(this.code);
@@ -34,6 +39,7 @@ class PassphrasePolicy {
     this.requireUppercase = true,
     this.requireNumber = true,
     this.requireSpecialCharacter = true,
+    this.rejectCommon = true,
   });
 
   /// The default policy applied by the backup service.
@@ -51,6 +57,11 @@ class PassphrasePolicy {
   /// Whether at least one non-alphanumeric character is required.
   final bool requireSpecialCharacter;
 
+  /// Whether common passphrases are refused, even when they meet the other
+  /// rules. A backup is open to an offline guessing attack, and guessing
+  /// tools try these first.
+  final bool rejectCommon;
+
   /// Returns `null` when [passphrase] satisfies the policy, or the first rule
   /// it violates.
   PassphraseViolation? validate(Uint8List passphrase) {
@@ -67,8 +78,220 @@ class PassphrasePolicy {
         !passphrase.any((byte) => !_isAsciiAlphanumeric(byte))) {
       return PassphraseViolation.missingSpecialCharacter;
     }
+    if (rejectCommon && _isCommon(passphrase)) {
+      return PassphraseViolation.tooCommon;
+    }
     return null;
   }
+
+  /// Whether [passphrase] is a common word or run once the decoration that
+  /// meets the other rules is removed: digits and symbols at either end, and
+  /// the usual look-alike substitutions such as `@` for `a` or `0` for `o`.
+  ///
+  /// A look-alike right next to the word may be a substituted letter rather
+  /// than decoration (`Ch4ng3m3!!!` is `changeme`, `1L0v3Y0u!` is `iloveyou`),
+  /// so up to [_maxEdgeLookAlikes] of them at each end are also tried as
+  /// letters. That is at most 25 candidates, so the cost stays linear in the
+  /// length.
+  static bool _isCommon(Uint8List passphrase) {
+    // Undecodable bytes become U+FFFD, so the check still runs on the rest.
+    final text = utf8.decode(passphrase, allowMalformed: true).toLowerCase();
+    final start = _decorationStart(text);
+    final end = _decorationEnd(text, start);
+    for (var j = 0; j <= _maxEdgeLookAlikes && j <= start; j++) {
+      if (j > 0 && !_lookAlikes.containsKey(text[start - j])) break;
+      for (var k = 0; k <= _maxEdgeLookAlikes && end + k <= text.length; k++) {
+        if (k > 0 && !_lookAlikes.containsKey(text[end + k - 1])) break;
+        if (_isCommonCore(_core(text, start - j, end + k))) return true;
+      }
+    }
+    return false;
+  }
+
+  static const _maxEdgeLookAlikes = 4;
+
+  /// The letters of `text[from, to)` after undoing look-alikes.
+  static String _core(String text, int from, int to) {
+    final core = StringBuffer();
+    for (var i = from; i < to; i++) {
+      final char = text[i];
+      final letter = _lookAlikes[char] ?? char;
+      if (_letter.hasMatch(letter)) core.write(letter);
+    }
+    return core.toString();
+  }
+
+  static bool _isCommonCore(String word) {
+    if (word.isEmpty) return false;
+    if (_commonWords.contains(word)) return true;
+    if (word.length >= 4 && word.split('').toSet().length == 1) return true;
+    return word.length >= 4 && _runs.any((run) => run.contains(word));
+  }
+
+  /// Where the word starts once digits and symbols are removed from the front:
+  /// everything but letters, `@` and `$` (look-alikes for `a` and `s`).
+  static int _decorationStart(String text) {
+    var start = 0;
+    while (start < text.length && !_keptAtStart(text.codeUnitAt(start))) {
+      start++;
+    }
+    return start;
+  }
+
+  /// Where the word ends once everything but letters is removed from the back.
+  static int _decorationEnd(String text, int start) {
+    var end = text.length;
+    while (end > start && !_isLowerLetter(text.codeUnitAt(end - 1))) {
+      end--;
+    }
+    return end;
+  }
+
+  static bool _isLowerLetter(int unit) => unit >= 0x61 && unit <= 0x7a;
+
+  static bool _keptAtStart(int unit) =>
+      _isLowerLetter(unit) || unit == 0x40 || unit == 0x24;
+
+  static final _letter = RegExp('[a-z]');
+
+  static const _lookAlikes = {
+    '@': 'a',
+    '4': 'a',
+    '3': 'e',
+    '1': 'i',
+    '!': 'i',
+    '0': 'o',
+    r'$': 's',
+    '5': 's',
+    '7': 't',
+  };
+
+  /// Keyboard rows and the alphabet: a passphrase that is a stretch of one
+  /// of these is a run of adjacent keys.
+  static const _runs = [
+    'qwertyuiop',
+    'asdfghjkl',
+    'zxcvbnm',
+    'abcdefghijklmnopqrstuvwxyz',
+    'zyxwvutsrqponmlkjihgfedcba',
+  ];
+
+  /// Words that guessing tools try first, as they appear most often in
+  /// breached password lists, plus names a user of this toolkit might pick.
+  static const _commonWords = {
+    'password',
+    'passphrase',
+    'passwort',
+    'welcome',
+    'qwerty',
+    'qwertyuiop',
+    'admin',
+    'administrator',
+    'letmein',
+    'iloveyou',
+    'monkey',
+    'dragon',
+    'sunshine',
+    'princess',
+    'football',
+    'baseball',
+    'soccer',
+    'hockey',
+    'master',
+    'shadow',
+    'superman',
+    'batman',
+    'trustno',
+    'secret',
+    'changeme',
+    'default',
+    'login',
+    'hello',
+    'freedom',
+    'whatever',
+    'starwars',
+    'pokemon',
+    'computer',
+    'internet',
+    'michael',
+    'jennifer',
+    'jordan',
+    'hunter',
+    'ranger',
+    'buster',
+    'tigger',
+    'charlie',
+    'daniel',
+    'thomas',
+    'jessica',
+    'ashley',
+    'killer',
+    'matrix',
+    'mustang',
+    'maggie',
+    'ginger',
+    'pepper',
+    'guitar',
+    'purple',
+    'orange',
+    'banana',
+    'cookie',
+    'chocolate',
+    'cheese',
+    'flower',
+    'lovely',
+    'angel',
+    'family',
+    'friends',
+    'happy',
+    'summer',
+    'winter',
+    'spring',
+    'autumn',
+    'january',
+    'february',
+    'march',
+    'april',
+    'june',
+    'july',
+    'august',
+    'september',
+    'october',
+    'november',
+    'december',
+    'monday',
+    'tuesday',
+    'wednesday',
+    'thursday',
+    'friday',
+    'saturday',
+    'sunday',
+    'test',
+    'testing',
+    'temp',
+    'user',
+    'guest',
+    'root',
+    'access',
+    'account',
+    'google',
+    'facebook',
+    'microsoft',
+    'apple',
+    'samsung',
+    'iphone',
+    'android',
+    'bitcoin',
+    'crypto',
+    'wallet',
+    'vault',
+    'backup',
+    'affinidi',
+    'company',
+    'office',
+    'london',
+    'paris',
+  };
 
   static bool _isUppercase(int byte) => byte >= 0x41 && byte <= 0x5a;
 

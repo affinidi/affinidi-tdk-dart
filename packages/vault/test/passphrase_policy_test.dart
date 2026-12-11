@@ -56,10 +56,92 @@ void main() {
       });
     });
 
+    group(
+      'and the passphrase is a common one dressed up to meet the rules',
+      () {
+        for (final passphrase in [
+          'Password123!',
+          'P@ssw0rd1234',
+          'Summer2024!!',
+          'Welcome2024!!',
+          'Qwerty12345!',
+          'Affinidi2026!',
+          'Trustno1!!!!',
+          'Aaaaaaaaaaa1!',
+          'Abcdefghij1!',
+          'Asdfghjkl12!',
+        ]) {
+          test('it returns the too-common violation for $passphrase', () {
+            expect(
+              policy.validate(passphraseBytes(passphrase)),
+              equals(PassphraseViolation.tooCommon),
+            );
+          });
+        }
+      },
+    );
+
+    group(
+      'and a look-alike sits at the very start or end of a common word',
+      () {
+        for (final passphrase in [
+          'Ch4ng3m3!!!!!',
+          'H3ll0!!!!!!!!',
+          'Trustn0!!!!!!',
+          '1L0v3Y0u!!!!!',
+        ]) {
+          test('it returns the too-common violation for $passphrase', () {
+            expect(
+              policy.validate(passphraseBytes(passphrase)),
+              equals(PassphraseViolation.tooCommon),
+            );
+          });
+        }
+      },
+    );
+
+    group('and a common word is one of several', () {
+      test('it accepts the passphrase', () {
+        expect(
+          policy.validate(passphraseBytes('Summer-Garden-Tiger-42')),
+          isNull,
+        );
+      });
+    });
+
     group('and a violation is mapped to a localized message', () {
       test('it exposes a stable code', () {
         expect(PassphraseViolation.tooShort.code, equals('too_short'));
+        expect(PassphraseViolation.tooCommon.code, equals('too_common'));
       });
+    });
+
+    group('and the passphrase holds bytes that are not valid UTF-8', () {
+      test('it still checks the readable part for a common word', () {
+        expect(
+          policy.validate(
+            Uint8List.fromList([...utf8.encode('Password123!'), 0xff]),
+          ),
+          equals(PassphraseViolation.tooCommon),
+        );
+      });
+    });
+
+    group('and the passphrase is very long', () {
+      test('it checks it in linear time', () {
+        final long = 'a${'1' * 100000}B!';
+        final stopwatch = Stopwatch()..start();
+        expect(policy.validate(passphraseBytes(long)), isNull);
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      });
+    });
+  });
+
+  group('When validating PassphrasePolicy with common passphrases allowed', () {
+    const policy = PassphrasePolicy(rejectCommon: false);
+
+    test('it accepts a common passphrase that meets the other rules', () {
+      expect(policy.validate(passphraseBytes('Password123!')), isNull);
     });
   });
 
@@ -68,6 +150,7 @@ void main() {
       requireUppercase: false,
       requireNumber: false,
       requireSpecialCharacter: false,
+      rejectCommon: false,
     );
 
     group('and the passphrase meets the minimum length', () {
