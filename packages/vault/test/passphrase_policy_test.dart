@@ -100,6 +100,24 @@ void main() {
       },
     );
 
+    group('and a common word or run is said more than once', () {
+      for (final passphrase in [
+        'PasswordPassword1!',
+        'Password-Password1!',
+        'P@ssw0rdP@ssw0rd1',
+        'Dragon-Dragon-12!',
+        'Summer-Summer-2024',
+        'Qwerqwerqwer1!',
+      ]) {
+        test('it returns the too-common violation for $passphrase', () {
+          expect(
+            policy.validate(passphraseBytes(passphrase)),
+            equals(PassphraseViolation.tooCommon),
+          );
+        });
+      }
+    });
+
     group('and a common word is one of several', () {
       test('it accepts the passphrase', () {
         expect(

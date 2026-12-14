@@ -16,7 +16,8 @@ enum PassphraseViolation {
   missingSpecialCharacter('missing_special_character'),
 
   /// The passphrase is a common one with characters added to meet the other
-  /// rules, such as `Password123!`, or a run of repeated or adjacent keys.
+  /// rules, such as `Password123!`, or a run of repeated or adjacent keys,
+  /// alone or said more than once.
   tooCommon('too_common');
 
   /// Creates a [PassphraseViolation].
@@ -123,9 +124,34 @@ class PassphrasePolicy {
 
   static bool _isCommonCore(String word) {
     if (word.isEmpty) return false;
+    if (_isCommonWordOrRun(word)) return true;
+    // The same common word or run said more than once, such as
+    // `passwordpassword`, is as easy to guess as the word itself.
+    final unit = _repeatedUnit(word);
+    return unit.length < word.length && _isCommonWordOrRun(unit);
+  }
+
+  static bool _isCommonWordOrRun(String word) {
     if (_commonWords.contains(word)) return true;
     if (word.length >= 4 && word.split('').toSet().length == 1) return true;
     return word.length >= 4 && _runs.any((run) => run.contains(word));
+  }
+
+  /// The shortest piece that [word] is made of when it is that piece
+  /// repeated, such as `dragon` for `dragondragon`, or [word] itself. Linear
+  /// in the length: the period comes from the longest prefix that is also a
+  /// suffix.
+  static String _repeatedUnit(String word) {
+    final border = List<int>.filled(word.length, 0);
+    for (var i = 1, k = 0; i < word.length; i++) {
+      while (k > 0 && word[i] != word[k]) {
+        k = border[k - 1];
+      }
+      if (word[i] == word[k]) k++;
+      border[i] = k;
+    }
+    final period = word.length - border[word.length - 1];
+    return word.length % period == 0 ? word.substring(0, period) : word;
   }
 
   /// Where the word starts once digits and symbols are removed from the front:
