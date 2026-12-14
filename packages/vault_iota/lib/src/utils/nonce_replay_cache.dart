@@ -2,14 +2,12 @@ import '../services/nonce_replay_store.dart';
 
 /// An in-memory cache that detects replayed OID4VP request nonces.
 ///
-/// Each nonce is stored alongside the expiry epoch of its originating JWT.
-/// Expired entries are purged lazily on every [record] call to prevent
-/// unbounded memory growth. A nonce is kept for at most [maxRequestLifetime],
-/// so a JWT with a far-future `exp` cannot keep it in memory for good, and at
-/// most [maxEntries] nonces are kept: past that, new requests are refused
-/// rather than older nonces forgotten. A request valid for longer than
-/// [maxRequestLifetime] can be replayed after that, as it can after an app
-/// restart; provide a persistent [NonceReplayStore] where that matters.
+/// Each nonce is stored alongside the expiry epoch of its originating JWT and
+/// kept until that expiry, so a request cannot be used twice while it is
+/// valid. Expired entries are purged lazily on every [record] call. At most
+/// [maxEntries] nonces are kept, which bounds memory however far away an
+/// `exp` is: past that, new requests are refused rather than older nonces
+/// forgotten.
 ///
 /// OID4VP §11.2 requires wallets to enforce nonce uniqueness to prevent an
 /// attacker from replaying a captured JWT multiple times within its `exp`
@@ -23,9 +21,6 @@ import '../services/nonce_replay_store.dart';
 class NonceReplayCache implements NonceReplayStore {
   /// Creates a [NonceReplayCache]. [now] is for tests.
   NonceReplayCache({DateTime Function()? now}) : _now = now ?? DateTime.now;
-
-  /// The longest a nonce is kept, whatever the `exp` of its request.
-  static const maxRequestLifetime = Duration(hours: 24);
 
   /// The most nonces kept at once.
   static const maxEntries = 10000;
@@ -45,8 +40,7 @@ class NonceReplayCache implements NonceReplayStore {
     _purgeExpired(now);
     if (_seen.containsKey(nonce)) return false;
     if (_seen.length >= maxEntries) return false;
-    final latest = now + maxRequestLifetime.inSeconds;
-    _seen[nonce] = expEpochSeconds < latest ? expEpochSeconds : latest;
+    _seen[nonce] = expEpochSeconds;
     return true;
   }
 
