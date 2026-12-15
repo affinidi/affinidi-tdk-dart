@@ -1,3 +1,13 @@
+- BREAKING CHANGE: `PassphrasePolicy.standard` refuses common passphrases,
+    such as `Password123!`, with the new violation
+    `PassphraseViolation.tooCommon` (`too_common`). `createBackup` now throws
+    `PassphrasePolicyException` with that violation for passphrases that 4.0.x
+    accepted, so map `too_common` to a message. A `switch` over
+    `PassphraseViolation` must handle the new value.
+    `PassphrasePolicy(rejectCommon: false)` turns the rule off.
+    `restoreBackup` does not apply the policy, so existing backups still
+    restore.
+
 ## 4.0.1
 
  - **FIX**: require ssi 3.9.7 so JWT credentials with a forged issuer are rejected (#315).
