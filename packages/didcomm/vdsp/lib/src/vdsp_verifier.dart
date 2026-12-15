@@ -7,6 +7,7 @@ import 'package:ssi/ssi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../affinidi_tdk_vdsp.dart';
+import 'handler_error.dart';
 
 /// Implements the VDSP protocol for a verifier, supporting feature discovery,
 /// data queries, and verification of presentations and credentials.
@@ -109,9 +110,19 @@ class VdspVerifier {
   /// [onDataResponse] is called for VDSP data response messages and provides verification results.
   /// [onProblemReport] is called for VDSP problem report messages. Optional.
   /// [onError], [onDone], and [cancelOnError] control the stream behavior. Optional.
+  ///
+  /// Callbacks may be `async`; each one is awaited. An error while handling
+  /// a message, whether in the message itself or thrown by a callback before
+  /// or after an `await`, goes to [onError], which may take the error alone or
+  /// the error and its stack trace. The listener keeps running. Without
+  /// [onError], a message that cannot be handled is dropped and logged with
+  /// `dart:developer`, and an error thrown by a callback is reported to the
+  /// current zone as uncaught. [cancelOnError] applies to errors from the
+  /// mediator connection only: an error handling one message never cancels
+  /// the subscription.
   StreamSubscription listenForIncomingMessages({
-    void Function(DiscloseMessage)? onDiscloseMessage,
-    required void Function({
+    FutureOr<void> Function(DiscloseMessage)? onDiscloseMessage,
+    required FutureOr<void> Function({
       required VdspDataResponseMessage message,
       required bool presentationAndCredentialsAreValid,
       VerifiablePresentation? verifiablePresentation,
@@ -119,8 +130,8 @@ class VdspVerifier {
       required List<VerificationResult> credentialVerificationResults,
     })
     onDataResponse,
-    void Function(VdspRequestServiceMessage)? onRequestService,
-    void Function(ProblemReportMessage)? onProblemReport,
+    FutureOr<void> Function(VdspRequestServiceMessage)? onRequestService,
+    FutureOr<void> Function(ProblemReportMessage)? onProblemReport,
     Function? onError,
     void Function({int? closeCode, String? closeReason})? onDone,
     bool? cancelOnError,
@@ -143,7 +154,8 @@ class VdspVerifier {
 
           if (onDiscloseMessage != null &&
               unpacked.type == DiscloseMessage.messageType) {
-            onDiscloseMessage(DiscloseMessage.fromJson(plainTextJson));
+            final disclose = DiscloseMessage.fromJson(plainTextJson);
+            await runCallback(() => onDiscloseMessage(disclose));
 
             return;
           }
@@ -190,29 +202,38 @@ class VdspVerifier {
               );
 
               if (credentialsValid) {
-                onDataResponse(
-                  message: responseMessage,
-                  presentationAndCredentialsAreValid: true,
-                  verifiablePresentation: verifiablePresentation,
-                  presentationVerificationResult:
-                      presentationVerificationResult,
-                  credentialVerificationResults: credentialVerificationResults,
+                await runCallback(
+                  () => onDataResponse(
+                    message: responseMessage,
+                    presentationAndCredentialsAreValid: true,
+                    verifiablePresentation: verifiablePresentation,
+                    presentationVerificationResult:
+                        presentationVerificationResult,
+                    credentialVerificationResults:
+                        credentialVerificationResults,
+                  ),
                 );
               } else {
-                onDataResponse(
+                await runCallback(
+                  () => onDataResponse(
+                    message: responseMessage,
+                    presentationAndCredentialsAreValid: false,
+                    presentationVerificationResult:
+                        presentationVerificationResult,
+                    credentialVerificationResults:
+                        credentialVerificationResults,
+                  ),
+                );
+              }
+            } else {
+              await runCallback(
+                () => onDataResponse(
                   message: responseMessage,
                   presentationAndCredentialsAreValid: false,
                   presentationVerificationResult:
                       presentationVerificationResult,
-                  credentialVerificationResults: credentialVerificationResults,
-                );
-              }
-            } else {
-              onDataResponse(
-                message: responseMessage,
-                presentationAndCredentialsAreValid: false,
-                presentationVerificationResult: presentationVerificationResult,
-                credentialVerificationResults: [],
+                  credentialVerificationResults: [],
+                ),
               );
             }
 
@@ -232,21 +253,20 @@ class VdspVerifier {
                 unpacked.body as Map<String, dynamic>,
               ),
             );
-            onRequestService(requestServiceMessage);
+            await runCallback(() => onRequestService(requestServiceMessage));
 
             return;
           }
 
           if (onProblemReport != null &&
               unpacked.type == ProblemReportMessage.messageType) {
-            onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+            final problemReport = ProblemReportMessage.fromJson(plainTextJson);
+            await runCallback(() => onProblemReport(problemReport));
 
             return;
           }
-        } catch (e) {
-          if (onError != null) {
-            (onError as void Function(Object))(e);
-          }
+        } catch (error, stackTrace) {
+          reportHandlerError(onError, error, stackTrace);
         }
       },
       onError: onError,
