@@ -5,6 +5,7 @@ import 'package:ssi/ssi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../affinidi_tdk_vdip.dart';
+import 'handler_error.dart';
 
 /// Implements the VDIP protocol for an issuer, handling feature disclosure queries and credential issuance requests.
 class VdipIssuer {
@@ -132,91 +133,118 @@ class VdipIssuer {
   /// Listens for incoming VDIP issuer-related messages.
   ///
   /// Invokes [onRequestToIssueCredential] when a credential issuance request
-  /// arrives, optionally passing assertion validation details. Returns the
-  /// active subscription.
+  /// arrives, optionally passing assertion validation details. A request
+  /// that names a holder but carries no assertion arrives with an
+  /// [AssertionValidationResult] whose `isValid` is false, so it can be
+  /// answered with a problem report like any other invalid assertion.
+  /// Returns the active subscription.
+  ///
+  /// Callbacks may be `async`; each one is awaited. An error while handling
+  /// a message, whether in the message itself or thrown by a callback before
+  /// or after an `await`, goes to [onError], which may take the error alone or
+  /// the error and its stack trace. The listener keeps running. Without
+  /// [onError], a message that cannot be handled is dropped and logged with
+  /// `dart:developer`, and an error thrown by a callback is reported to the
+  /// current zone as uncaught. [cancelOnError] applies to errors from the
+  /// mediator connection only: an error handling one message never cancels
+  /// the subscription.
   StreamSubscription listenForIncomingMessages({
-    void Function(QueryMessage)? onFeatureQuery,
-    required void Function({
+    FutureOr<void> Function(QueryMessage)? onFeatureQuery,
+    required FutureOr<void> Function({
       required PlainTextMessage message,
       String? challenge,
       AssertionValidationResult? assertionValidationResult,
       String? holderDidFromAssertion,
     })
     onRequestToIssueCredential,
-    void Function(ProblemReportMessage)? onProblemReport,
+    FutureOr<void> Function(ProblemReportMessage)? onProblemReport,
     Function? onError,
     void Function({int? closeCode, String? closeReason})? onDone,
     bool? cancelOnError,
   }) {
     return mediatorClient.listenForIncomingMessages(
       (message) async {
-        final unpacked = await DidcommMessage.unpackToPlainTextMessage(
-          message: message,
-          recipientDidManager: didManager,
-          expectedMessageWrappingTypes: [
-            MessageWrappingType.authcryptPlaintext,
-            MessageWrappingType.anoncryptSignPlaintext,
-            MessageWrappingType.authcryptSignPlaintext,
-            MessageWrappingType.anoncryptAuthcryptPlaintext,
-          ],
-        );
+        try {
+          final unpacked = await DidcommMessage.unpackToPlainTextMessage(
+            message: message,
+            recipientDidManager: didManager,
+            expectedMessageWrappingTypes: [
+              MessageWrappingType.authcryptPlaintext,
+              MessageWrappingType.anoncryptSignPlaintext,
+              MessageWrappingType.authcryptSignPlaintext,
+              MessageWrappingType.anoncryptAuthcryptPlaintext,
+            ],
+          );
 
-        final plainTextJson = unpacked.toJson();
+          final plainTextJson = unpacked.toJson();
 
-        if (onFeatureQuery != null &&
-            unpacked.type == QueryMessage.messageType) {
-          onFeatureQuery(QueryMessage.fromJson(plainTextJson));
+          if (onFeatureQuery != null &&
+              unpacked.type == QueryMessage.messageType) {
+            final query = QueryMessage.fromJson(plainTextJson);
+            await runCallback(() => onFeatureQuery(query));
 
-          return;
-        }
-
-        // Add fields to callback, assertion validity
-        if (unpacked.type == VdipRequestIssuanceMessage.messageType) {
-          final plainTextMessage = PlainTextMessage.fromJson(plainTextJson);
-
-          final requestIssuanceMessageBody =
-              VdipRequestIssuanceMessageBody.fromJson(plainTextMessage.body!);
-
-          final challenge = requestIssuanceMessageBody.challenge;
-
-          final isRequestForSpecificHolder =
-              requestIssuanceMessageBody.holderDid != null;
-
-          if (isRequestForSpecificHolder) {
-            final assertion = requestIssuanceMessageBody.assertion!;
-            final holderDid = requestIssuanceMessageBody.holderDid!;
-
-            final vcIssuerDidDocument = await didManager.getDidDocument();
-
-            final assertionValidationResult = await _isAssertionValid(
-              jwsAssertion: assertion,
-              holderDid: holderDid,
-              proposalId: requestIssuanceMessageBody.proposalId,
-              vcIssuerDid: vcIssuerDidDocument.id,
-            );
-
-            onRequestToIssueCredential(
-              holderDidFromAssertion: holderDid,
-              assertionValidationResult: assertionValidationResult,
-              message: plainTextMessage,
-              challenge: challenge,
-            );
             return;
           }
 
-          onRequestToIssueCredential(
-            message: plainTextMessage,
-            challenge: challenge,
-          );
+          // Add fields to callback, assertion validity
+          if (unpacked.type == VdipRequestIssuanceMessage.messageType) {
+            final plainTextMessage = PlainTextMessage.fromJson(plainTextJson);
 
-          return;
-        }
+            final requestIssuanceMessageBody =
+                VdipRequestIssuanceMessageBody.fromJson(plainTextMessage.body!);
 
-        if (onProblemReport != null &&
-            unpacked.type == ProblemReportMessage.messageType) {
-          onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+            final challenge = requestIssuanceMessageBody.challenge;
 
-          return;
+            final isRequestForSpecificHolder =
+                requestIssuanceMessageBody.holderDid != null;
+
+            if (isRequestForSpecificHolder) {
+              final assertion = requestIssuanceMessageBody.assertion;
+              final holderDid = requestIssuanceMessageBody.holderDid!;
+
+              final AssertionValidationResult assertionValidationResult;
+              if (assertion == null) {
+                assertionValidationResult = _missingAssertion;
+              } else {
+                final vcIssuerDidDocument = await didManager.getDidDocument();
+                assertionValidationResult = await _isAssertionValid(
+                  jwsAssertion: assertion,
+                  holderDid: holderDid,
+                  proposalId: requestIssuanceMessageBody.proposalId,
+                  vcIssuerDid: vcIssuerDidDocument.id,
+                );
+              }
+
+              await runCallback(
+                () => onRequestToIssueCredential(
+                  holderDidFromAssertion: holderDid,
+                  assertionValidationResult: assertionValidationResult,
+                  message: plainTextMessage,
+                  challenge: challenge,
+                ),
+              );
+              return;
+            }
+
+            await runCallback(
+              () => onRequestToIssueCredential(
+                message: plainTextMessage,
+                challenge: challenge,
+              ),
+            );
+
+            return;
+          }
+
+          if (onProblemReport != null &&
+              unpacked.type == ProblemReportMessage.messageType) {
+            final problemReport = ProblemReportMessage.fromJson(plainTextJson);
+            await runCallback(() => onProblemReport(problemReport));
+
+            return;
+          }
+        } catch (error, stackTrace) {
+          reportHandlerError(onError, error, stackTrace);
         }
       },
       onError: onError,
@@ -224,6 +252,18 @@ class VdipIssuer {
       cancelOnError: cancelOnError,
     );
   }
+
+  /// The result for a request that names a holder but carries no assertion.
+  static const _missingAssertion = AssertionValidationResult(
+    isValid: false,
+    isSignatureValid: false,
+    isIssuerValid: false,
+    isSubjectValid: false,
+    isProposalValid: false,
+    isAudienceValid: false,
+    isExpirationValid: false,
+    error: 'The request names a holder but carries no assertion.',
+  );
 
   /// Validates that the signed JWS [jwsAssertion] subject matches [holderDid].
   Future<AssertionValidationResult> _isAssertionValid({

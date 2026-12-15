@@ -1,3 +1,11 @@
+- `VdspHolder` and `VdspVerifier` keep listening when a message cannot be
+    handled. Errors in a message, and errors thrown by a callback before or
+    after an `await`, go to `onError`, which may take the stack trace too.
+    Without `onError`, such a message is dropped and logged with
+    `dart:developer`, and a callback error is reported to the zone as
+    uncaught (`VdspVerifier` used to drop it). Callbacks may return a
+    `Future`, which is awaited.
+
 ## 2.0.6
 
  - **FIX**: require ssi 3.9.7 so JWT credentials with a forged issuer are rejected (#315).
