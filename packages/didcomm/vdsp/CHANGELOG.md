@@ -1,3 +1,7 @@
+## 2.0.7
+
+ - **FIX**: keep DIDComm listeners alive when a message cannot be handled (#320).
+
 - `VdspHolder` and `VdspVerifier` keep listening when a message cannot be
     handled. Errors in a message, and errors thrown by a callback before or
     after an `await`, go to `onError`, which may take the stack trace too.

@@ -1,6 +1,6 @@
 name: affinidi_tdk_vdsp
 description: A Dart package for implementing the Verifiable Data Sharing Protocol (VDSP) using DIDComm v2.1 to facilitate secure data sharing.
-version: 2.0.6
+version: 2.0.7
 homepage: https://github.com/affinidi/affinidi-tdk-dart/tree/main/packages/didcomm/vdsp
 repository: https://github.com/affinidi/affinidi-tdk-dart
 environment:
