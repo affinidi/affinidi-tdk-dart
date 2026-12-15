@@ -133,12 +133,23 @@ class VdipHolder {
   ///
   /// Handlers are invoked based on message type. Returns the active
   /// [StreamSubscription] which can be cancelled to stop listening.
+  ///
+  /// Callbacks may be `async`; each one is awaited. An error while handling
+  /// a message, whether in the message itself or thrown by a callback before
+  /// or after an `await`, goes to [onError], which may take the error alone or
+  /// the error and its stack trace. The listener keeps running. Without
+  /// [onError], a message that cannot be handled is dropped and logged with
+  /// `dart:developer`, and an error thrown by a callback is reported to the
+  /// current zone as uncaught. [cancelOnError] applies to errors from the
+  /// mediator connection only: an error handling one message never cancels
+  /// the subscription.
   StreamSubscription listenForIncomingMessages({
-    void Function(QueryMessage)? onFeatureQuery,
-    void Function(DiscloseMessage)? onDiscloseMessage,
-    required void Function(PlainTextMessage) onCredentialsIssuanceResponse,
-    void Function(VdipSwitchContextMessage)? onSwitchContext,
-    void Function(ProblemReportMessage)? onProblemReport,
+    FutureOr<void> Function(QueryMessage)? onFeatureQuery,
+    FutureOr<void> Function(DiscloseMessage)? onDiscloseMessage,
+    required FutureOr<void> Function(PlainTextMessage)
+    onCredentialsIssuanceResponse,
+    FutureOr<void> Function(VdipSwitchContextMessage)? onSwitchContext,
+    FutureOr<void> Function(ProblemReportMessage)? onProblemReport,
     Function? onError,
     void Function({int? closeCode, String? closeReason})? onDone,
     bool? cancelOnError,
@@ -161,55 +172,56 @@ class VdipHolder {
 
           if (onFeatureQuery != null &&
               unpacked.type == QueryMessage.messageType) {
-            onFeatureQuery(QueryMessage.fromJson(plainTextJson));
+            final query = QueryMessage.fromJson(plainTextJson);
+            await runCallback(() => onFeatureQuery(query));
 
             return;
           }
 
           if (onSwitchContext != null &&
               unpacked.type == VdipSwitchContextMessage.messageType) {
-            onSwitchContext(
-              VdipSwitchContextMessage(
-                id: unpacked.id,
-                to: unpacked.to,
-                createdTime: unpacked.createdTime,
-                expiresTime: unpacked.expiresTime,
-                body: unpacked.body,
-                threadId: unpacked.threadId,
-                attachments: unpacked.attachments,
-              ),
+            final switchContext = VdipSwitchContextMessage(
+              id: unpacked.id,
+              to: unpacked.to,
+              createdTime: unpacked.createdTime,
+              expiresTime: unpacked.expiresTime,
+              body: unpacked.body,
+              threadId: unpacked.threadId,
+              attachments: unpacked.attachments,
             );
+            await runCallback(() => onSwitchContext(switchContext));
 
             return;
           }
 
           if (unpacked.type == VdipIssuedCredentialMessage.messageType) {
-            onCredentialsIssuanceResponse(
-              VdipIssuedCredentialMessage(
-                id: unpacked.id,
-                body: unpacked.body,
-                from: unpacked.from,
-                to: unpacked.to,
-                createdTime: unpacked.createdTime,
-                expiresTime: unpacked.expiresTime,
-                threadId: unpacked.threadId,
-                attachments: unpacked.attachments,
-              ),
+            final issued = VdipIssuedCredentialMessage(
+              id: unpacked.id,
+              body: unpacked.body,
+              from: unpacked.from,
+              to: unpacked.to,
+              createdTime: unpacked.createdTime,
+              expiresTime: unpacked.expiresTime,
+              threadId: unpacked.threadId,
+              attachments: unpacked.attachments,
             );
+            await runCallback(() => onCredentialsIssuanceResponse(issued));
 
             return;
           }
 
           if (onDiscloseMessage != null &&
               unpacked.type == DiscloseMessage.messageType) {
-            onDiscloseMessage(DiscloseMessage.fromJson(plainTextJson));
+            final disclose = DiscloseMessage.fromJson(plainTextJson);
+            await runCallback(() => onDiscloseMessage(disclose));
 
             return;
           }
 
           if (onProblemReport != null &&
               unpacked.type == ProblemReportMessage.messageType) {
-            onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+            final problemReport = ProblemReportMessage.fromJson(plainTextJson);
+            await runCallback(() => onProblemReport(problemReport));
 
             return;
           }

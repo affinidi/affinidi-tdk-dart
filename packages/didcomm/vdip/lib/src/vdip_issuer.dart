@@ -133,18 +133,31 @@ class VdipIssuer {
   /// Listens for incoming VDIP issuer-related messages.
   ///
   /// Invokes [onRequestToIssueCredential] when a credential issuance request
-  /// arrives, optionally passing assertion validation details. Returns the
-  /// active subscription.
+  /// arrives, optionally passing assertion validation details. A request
+  /// that names a holder but carries no assertion arrives with an
+  /// [AssertionValidationResult] whose `isValid` is false, so it can be
+  /// answered with a problem report like any other invalid assertion.
+  /// Returns the active subscription.
+  ///
+  /// Callbacks may be `async`; each one is awaited. An error while handling
+  /// a message, whether in the message itself or thrown by a callback before
+  /// or after an `await`, goes to [onError], which may take the error alone or
+  /// the error and its stack trace. The listener keeps running. Without
+  /// [onError], a message that cannot be handled is dropped and logged with
+  /// `dart:developer`, and an error thrown by a callback is reported to the
+  /// current zone as uncaught. [cancelOnError] applies to errors from the
+  /// mediator connection only: an error handling one message never cancels
+  /// the subscription.
   StreamSubscription listenForIncomingMessages({
-    void Function(QueryMessage)? onFeatureQuery,
-    required void Function({
+    FutureOr<void> Function(QueryMessage)? onFeatureQuery,
+    required FutureOr<void> Function({
       required PlainTextMessage message,
       String? challenge,
       AssertionValidationResult? assertionValidationResult,
       String? holderDidFromAssertion,
     })
     onRequestToIssueCredential,
-    void Function(ProblemReportMessage)? onProblemReport,
+    FutureOr<void> Function(ProblemReportMessage)? onProblemReport,
     Function? onError,
     void Function({int? closeCode, String? closeReason})? onDone,
     bool? cancelOnError,
@@ -167,7 +180,8 @@ class VdipIssuer {
 
           if (onFeatureQuery != null &&
               unpacked.type == QueryMessage.messageType) {
-            onFeatureQuery(QueryMessage.fromJson(plainTextJson));
+            final query = QueryMessage.fromJson(plainTextJson);
+            await runCallback(() => onFeatureQuery(query));
 
             return;
           }
@@ -185,30 +199,38 @@ class VdipIssuer {
                 requestIssuanceMessageBody.holderDid != null;
 
             if (isRequestForSpecificHolder) {
-              final assertion = requestIssuanceMessageBody.assertion!;
+              final assertion = requestIssuanceMessageBody.assertion;
               final holderDid = requestIssuanceMessageBody.holderDid!;
 
-              final vcIssuerDidDocument = await didManager.getDidDocument();
+              final AssertionValidationResult assertionValidationResult;
+              if (assertion == null) {
+                assertionValidationResult = _missingAssertion;
+              } else {
+                final vcIssuerDidDocument = await didManager.getDidDocument();
+                assertionValidationResult = await _isAssertionValid(
+                  jwsAssertion: assertion,
+                  holderDid: holderDid,
+                  proposalId: requestIssuanceMessageBody.proposalId,
+                  vcIssuerDid: vcIssuerDidDocument.id,
+                );
+              }
 
-              final assertionValidationResult = await _isAssertionValid(
-                jwsAssertion: assertion,
-                holderDid: holderDid,
-                proposalId: requestIssuanceMessageBody.proposalId,
-                vcIssuerDid: vcIssuerDidDocument.id,
-              );
-
-              onRequestToIssueCredential(
-                holderDidFromAssertion: holderDid,
-                assertionValidationResult: assertionValidationResult,
-                message: plainTextMessage,
-                challenge: challenge,
+              await runCallback(
+                () => onRequestToIssueCredential(
+                  holderDidFromAssertion: holderDid,
+                  assertionValidationResult: assertionValidationResult,
+                  message: plainTextMessage,
+                  challenge: challenge,
+                ),
               );
               return;
             }
 
-            onRequestToIssueCredential(
-              message: plainTextMessage,
-              challenge: challenge,
+            await runCallback(
+              () => onRequestToIssueCredential(
+                message: plainTextMessage,
+                challenge: challenge,
+              ),
             );
 
             return;
@@ -216,7 +238,8 @@ class VdipIssuer {
 
           if (onProblemReport != null &&
               unpacked.type == ProblemReportMessage.messageType) {
-            onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+            final problemReport = ProblemReportMessage.fromJson(plainTextJson);
+            await runCallback(() => onProblemReport(problemReport));
 
             return;
           }
@@ -229,6 +252,18 @@ class VdipIssuer {
       cancelOnError: cancelOnError,
     );
   }
+
+  /// The result for a request that names a holder but carries no assertion.
+  static const _missingAssertion = AssertionValidationResult(
+    isValid: false,
+    isSignatureValid: false,
+    isIssuerValid: false,
+    isSubjectValid: false,
+    isProposalValid: false,
+    isAudienceValid: false,
+    isExpirationValid: false,
+    error: 'The request names a holder but carries no assertion.',
+  );
 
   /// Validates that the signed JWS [jwsAssertion] subject matches [holderDid].
   Future<AssertionValidationResult> _isAssertionValid({

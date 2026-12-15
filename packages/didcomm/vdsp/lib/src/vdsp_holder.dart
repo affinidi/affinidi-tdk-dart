@@ -175,11 +175,22 @@ class VdspHolder {
   /// [onDataProcessingResult] is called for VDSP data processing result messages. Optional.
   /// [onProblemReport] is called for VDSP problem report messages. Optional.
   /// [onError], [onDone], and [cancelOnError] control the stream behavior. Optional.
+  ///
+  /// Callbacks may be `async`; each one is awaited. An error while handling
+  /// a message, whether in the message itself or thrown by a callback before
+  /// or after an `await`, goes to [onError], which may take the error alone or
+  /// the error and its stack trace. The listener keeps running. Without
+  /// [onError], a message that cannot be handled is dropped and logged with
+  /// `dart:developer`, and an error thrown by a callback is reported to the
+  /// current zone as uncaught. [cancelOnError] applies to errors from the
+  /// mediator connection only: an error handling one message never cancels
+  /// the subscription.
   StreamSubscription listenForIncomingMessages({
-    void Function(QueryMessage)? onFeatureQuery,
-    required void Function(VdspQueryDataMessage) onDataRequest,
-    void Function(VdspDataProcessingResultMessage)? onDataProcessingResult,
-    void Function(ProblemReportMessage)? onProblemReport,
+    FutureOr<void> Function(QueryMessage)? onFeatureQuery,
+    required FutureOr<void> Function(VdspQueryDataMessage) onDataRequest,
+    FutureOr<void> Function(VdspDataProcessingResultMessage)?
+    onDataProcessingResult,
+    FutureOr<void> Function(ProblemReportMessage)? onProblemReport,
     Function? onError,
     void Function({int? closeCode, String? closeReason})? onDone,
     bool? cancelOnError,
@@ -202,47 +213,47 @@ class VdspHolder {
 
           if (onFeatureQuery != null &&
               unpacked.type == QueryMessage.messageType) {
-            onFeatureQuery(QueryMessage.fromJson(plainTextJson));
+            final query = QueryMessage.fromJson(plainTextJson);
+            await runCallback(() => onFeatureQuery(query));
 
             return;
           }
 
           if (unpacked.type == VdspQueryDataMessage.messageType) {
-            onDataRequest(
-              VdspQueryDataMessage(
-                id: unpacked.id,
-                from: unpacked.from,
-                to: unpacked.to,
-                createdTime: unpacked.createdTime,
-                expiresTime: unpacked.expiresTime,
-                body: unpacked.body,
-                threadId: unpacked.threadId,
-              ),
+            final dataRequest = VdspQueryDataMessage(
+              id: unpacked.id,
+              from: unpacked.from,
+              to: unpacked.to,
+              createdTime: unpacked.createdTime,
+              expiresTime: unpacked.expiresTime,
+              body: unpacked.body,
+              threadId: unpacked.threadId,
             );
+            await runCallback(() => onDataRequest(dataRequest));
 
             return;
           }
 
           if (onDataProcessingResult != null &&
               unpacked.type == VdspDataProcessingResultMessage.messageType) {
-            onDataProcessingResult(
-              VdspDataProcessingResultMessage(
-                id: unpacked.id,
-                from: unpacked.from,
-                to: unpacked.to,
-                createdTime: unpacked.createdTime,
-                expiresTime: unpacked.expiresTime,
-                body: unpacked.body,
-                threadId: unpacked.threadId,
-              ),
+            final result = VdspDataProcessingResultMessage(
+              id: unpacked.id,
+              from: unpacked.from,
+              to: unpacked.to,
+              createdTime: unpacked.createdTime,
+              expiresTime: unpacked.expiresTime,
+              body: unpacked.body,
+              threadId: unpacked.threadId,
             );
+            await runCallback(() => onDataProcessingResult(result));
 
             return;
           }
 
           if (onProblemReport != null &&
               unpacked.type == ProblemReportMessage.messageType) {
-            onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+            final problemReport = ProblemReportMessage.fromJson(plainTextJson);
+            await runCallback(() => onProblemReport(problemReport));
 
             return;
           }

@@ -1,3 +1,11 @@
+- `VdipIssuer` and `VdipHolder` keep listening when a message cannot be
+    handled. Errors in a message, and errors thrown by a callback before or
+    after an `await`, go to `onError`. Without `onError`, such a message is
+    dropped and logged with `dart:developer`, and a callback error is
+    reported to the zone as uncaught. Callbacks may return a `Future`, which
+    is awaited. A request that names a holder but carries no assertion now
+    reaches `onRequestToIssueCredential` as an invalid assertion.
+
 ## 2.0.6
 
  - **FIX**: require ssi 3.9.7 so JWT credentials with a forged issuer are rejected (#315).
