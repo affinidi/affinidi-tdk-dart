@@ -70,6 +70,7 @@ void main() {
           'Aaaaaaaaaaa1!',
           'Abcdefghij1!',
           'Asdfghjkl12!',
+          'Qazwsxedc123!',
         ]) {
           test('it returns the too-common violation for $passphrase', () {
             expect(
@@ -100,6 +101,42 @@ void main() {
       },
     );
 
+    group(
+      'and the passphrase starts with an @ or a \$ before a common word',
+      () {
+        for (final passphrase in [
+          r'$Password123!',
+          '@Password123!',
+          r'$$Summer2024!',
+          '@@Password12!',
+        ]) {
+          test('it returns the too-common violation for $passphrase', () {
+            expect(
+              policy.validate(passphraseBytes(passphrase)),
+              equals(PassphraseViolation.tooCommon),
+            );
+          });
+        }
+      },
+    );
+
+    group('and the letters are a short run or a short piece repeated', () {
+      for (final passphrase in [
+        'Abc123456789!',
+        'Qwe123456789!',
+        'Abababababab1!',
+        'Qweqweqweqwe1!',
+        'Aaa!11111111',
+      ]) {
+        test('it returns the too-common violation for $passphrase', () {
+          expect(
+            policy.validate(passphraseBytes(passphrase)),
+            equals(PassphraseViolation.tooCommon),
+          );
+        });
+      }
+    });
+
     group('and a common word or run is said more than once', () {
       for (final passphrase in [
         'PasswordPassword1!',
@@ -127,6 +164,20 @@ void main() {
       });
     });
 
+    group('and a common word sits next to a word in another script', () {
+      for (final passphrase in [
+        'Привет-Summer-2024!',
+        'Summer-Привет-2024!',
+        '東京-Summer-2024!!',
+        'Hello-2024-Привет!',
+        '\u{20000}-Summer-2024!',
+      ]) {
+        test('it accepts $passphrase', () {
+          expect(policy.validate(passphraseBytes(passphrase)), isNull);
+        });
+      }
+    });
+
     group('and a violation is mapped to a localized message', () {
       test('it exposes a stable code', () {
         expect(PassphraseViolation.tooShort.code, equals('too_short'));
@@ -146,12 +197,13 @@ void main() {
     });
 
     group('and the passphrase is very long', () {
-      test('it checks it in linear time', () {
-        final long = 'a${'1' * 100000}B!';
-        final stopwatch = Stopwatch()..start();
-        expect(policy.validate(passphraseBytes(long)), isNull);
-        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
-      });
+      for (final long in ['a${'1' * 100000}B!', '${'1' * 100000}aB!']) {
+        test('it checks it in linear time', () {
+          final stopwatch = Stopwatch()..start();
+          expect(policy.validate(passphraseBytes(long)), isNull);
+          expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+        });
+      }
     });
   });
 
@@ -174,6 +226,21 @@ void main() {
     group('and the passphrase meets the minimum length', () {
       test('it only enforces that minimum length', () {
         expect(policy.validate(passphraseBytes('all-lowercase-plain')), isNull);
+      });
+    });
+
+    group('and only the common-passphrase rule is left at its default', () {
+      const defaultCommon = PassphrasePolicy(
+        requireUppercase: false,
+        requireNumber: false,
+        requireSpecialCharacter: false,
+      );
+
+      test('it still refuses a common passphrase', () {
+        expect(
+          defaultCommon.validate(passphraseBytes('passwordpassword')),
+          equals(PassphraseViolation.tooCommon),
+        );
       });
     });
 

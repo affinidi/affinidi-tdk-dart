@@ -16,8 +16,9 @@ enum PassphraseViolation {
   missingSpecialCharacter('missing_special_character'),
 
   /// The passphrase is a common one with characters added to meet the other
-  /// rules, such as `Password123!`, or a run of repeated or adjacent keys,
-  /// alone or said more than once.
+  /// rules, such as `Password123!`: a common word, a stretch of a keyboard
+  /// row or column or of the alphabet, or one of these or a piece of up to
+  /// three letters said more than once.
   tooCommon('too_common');
 
   /// Creates a [PassphraseViolation].
@@ -30,9 +31,9 @@ enum PassphraseViolation {
 /// The rules a backup passphrase must satisfy.
 ///
 /// This is the single source of truth for passphrase strength, shared by the
-/// toolkit and its consumers. Each rule can be toggled independently, and extra
-/// rules (a blocklist, an entropy check) can be added here later without
-/// changing any caller.
+/// toolkit and its consumers. Each rule can be toggled independently. A new
+/// rule adds a [PassphraseViolation] value, which consumers that map
+/// violations to messages must handle.
 class PassphrasePolicy {
   /// Creates a [PassphrasePolicy].
   const PassphrasePolicy({
@@ -86,24 +87,33 @@ class PassphrasePolicy {
   }
 
   /// Whether [passphrase] is a common word or run once the decoration that
-  /// meets the other rules is removed: digits and symbols at either end, and
-  /// the usual look-alike substitutions such as `@` for `a` or `0` for `o`.
+  /// meets the other rules is removed: everything but letters at either end,
+  /// and the usual look-alike substitutions such as `@` for `a` or `0` for
+  /// `o`. A letter is a letter in any script, so a word in another script is
+  /// part of the passphrase, not decoration.
   ///
   /// A look-alike right next to the word may be a substituted letter rather
-  /// than decoration (`Ch4ng3m3!!!` is `changeme`, `1L0v3Y0u!` is `iloveyou`),
-  /// so up to [_maxEdgeLookAlikes] of them at each end are also tried as
-  /// letters. That is at most 25 candidates, so the cost stays linear in the
-  /// length.
+  /// than decoration (`Ch4ng3m3!!!` is `changeme`, `1L0v3Y0u!` is `iloveyou`,
+  /// `$Password1!` is `password`), so up to [_maxEdgeLookAlikes] of them at
+  /// each end are also tried as letters. That is at most 25 candidates, so
+  /// the cost stays linear in the length.
   static bool _isCommon(Uint8List passphrase) {
     // Undecodable bytes become U+FFFD, so the check still runs on the rest.
-    final text = utf8.decode(passphrase, allowMalformed: true).toLowerCase();
-    final start = _decorationStart(text);
-    final end = _decorationEnd(text, start);
+    // One entry per code point, so a letter outside the Basic Multilingual
+    // Plane stays one letter.
+    final chars = utf8
+        .decode(passphrase, allowMalformed: true)
+        .toLowerCase()
+        .runes
+        .map(String.fromCharCode)
+        .toList(growable: false);
+    final start = _decorationStart(chars);
+    final end = _decorationEnd(chars, start);
     for (var j = 0; j <= _maxEdgeLookAlikes && j <= start; j++) {
-      if (j > 0 && !_lookAlikes.containsKey(text[start - j])) break;
-      for (var k = 0; k <= _maxEdgeLookAlikes && end + k <= text.length; k++) {
-        if (k > 0 && !_lookAlikes.containsKey(text[end + k - 1])) break;
-        if (_isCommonCore(_core(text, start - j, end + k))) return true;
+      if (j > 0 && !_lookAlikes.containsKey(chars[start - j])) break;
+      for (var k = 0; k <= _maxEdgeLookAlikes && end + k <= chars.length; k++) {
+        if (k > 0 && !_lookAlikes.containsKey(chars[end + k - 1])) break;
+        if (_isCommonCore(_core(chars, start - j, end + k))) return true;
       }
     }
     return false;
@@ -111,31 +121,34 @@ class PassphrasePolicy {
 
   static const _maxEdgeLookAlikes = 4;
 
-  /// The letters of `text[from, to)` after undoing look-alikes.
-  static String _core(String text, int from, int to) {
+  /// The shortest stretch of a run, and the longest piece that is refused
+  /// whenever it is said more than once.
+  static const _shortRun = 3;
+
+  /// The letters of `chars[from, to)` after undoing look-alikes.
+  static String _core(List<String> chars, int from, int to) {
     final core = StringBuffer();
     for (var i = from; i < to; i++) {
-      final char = text[i];
-      final letter = _lookAlikes[char] ?? char;
-      if (_letter.hasMatch(letter)) core.write(letter);
+      final letter = _lookAlikes[chars[i]] ?? chars[i];
+      if (_isLetter(letter)) core.write(letter);
     }
     return core.toString();
   }
 
   static bool _isCommonCore(String word) {
-    if (word.isEmpty) return false;
     if (_isCommonWordOrRun(word)) return true;
+    if (word.runes.length < _shortRun) return false;
     // The same common word or run said more than once, such as
-    // `passwordpassword`, is as easy to guess as the word itself.
+    // `passwordpassword`, is as easy to guess as the word itself, and so is
+    // a piece of up to three letters said again and again (`aaa`, `ababab`).
     final unit = _repeatedUnit(word);
-    return unit.length < word.length && _isCommonWordOrRun(unit);
+    if (unit.length == word.length) return false;
+    return unit.runes.length <= _shortRun || _isCommonWordOrRun(unit);
   }
 
-  static bool _isCommonWordOrRun(String word) {
-    if (_commonWords.contains(word)) return true;
-    if (word.length >= 4 && word.split('').toSet().length == 1) return true;
-    return word.length >= 4 && _runs.any((run) => run.contains(word));
-  }
+  static bool _isCommonWordOrRun(String word) =>
+      _commonWords.contains(word) ||
+      (word.length >= _shortRun && _runs.any((run) => run.contains(word)));
 
   /// The shortest piece that [word] is made of when it is that piece
   /// repeated, such as `dragon` for `dragondragon`, or [word] itself. Linear
@@ -154,31 +167,33 @@ class PassphrasePolicy {
     return word.length % period == 0 ? word.substring(0, period) : word;
   }
 
-  /// Where the word starts once digits and symbols are removed from the front:
-  /// everything but letters, `@` and `$` (look-alikes for `a` and `s`).
-  static int _decorationStart(String text) {
+  /// Where the word starts once everything but letters is removed from the
+  /// front.
+  static int _decorationStart(List<String> chars) {
     var start = 0;
-    while (start < text.length && !_keptAtStart(text.codeUnitAt(start))) {
+    while (start < chars.length && !_isLetter(chars[start])) {
       start++;
     }
     return start;
   }
 
   /// Where the word ends once everything but letters is removed from the back.
-  static int _decorationEnd(String text, int start) {
-    var end = text.length;
-    while (end > start && !_isLowerLetter(text.codeUnitAt(end - 1))) {
+  static int _decorationEnd(List<String> chars, int start) {
+    var end = chars.length;
+    while (end > start && !_isLetter(chars[end - 1])) {
       end--;
     }
     return end;
   }
 
-  static bool _isLowerLetter(int unit) => unit >= 0x61 && unit <= 0x7a;
+  /// Whether [char], one lowercased code point, is a letter in any script.
+  static bool _isLetter(String char) {
+    final unit = char.codeUnitAt(0);
+    if (unit < 0x80) return unit >= 0x61 && unit <= 0x7a;
+    return _letter.hasMatch(char);
+  }
 
-  static bool _keptAtStart(int unit) =>
-      _isLowerLetter(unit) || unit == 0x40 || unit == 0x24;
-
-  static final _letter = RegExp('[a-z]');
+  static final _letter = RegExp(r'\p{L}', unicode: true);
 
   static const _lookAlikes = {
     '@': 'a',
@@ -192,12 +207,13 @@ class PassphrasePolicy {
     '7': 't',
   };
 
-  /// Keyboard rows and the alphabet: a passphrase that is a stretch of one
-  /// of these is a run of adjacent keys.
+  /// Keyboard rows and columns and the alphabet: a passphrase that is a
+  /// stretch of one of these is a run of adjacent keys.
   static const _runs = [
     'qwertyuiop',
     'asdfghjkl',
     'zxcvbnm',
+    'qazwsxedcrfvtgbyhnujmikolp',
     'abcdefghijklmnopqrstuvwxyz',
     'zyxwvutsrqponmlkjihgfedcba',
   ];

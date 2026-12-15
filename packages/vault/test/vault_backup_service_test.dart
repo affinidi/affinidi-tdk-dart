@@ -503,6 +503,36 @@ void main() {
           );
         });
       });
+
+      group('and the passphrase is a common one', () {
+        test('it throws the too-common policy violation', () async {
+          final vault = await VaultBackupServiceFixtures.vault(
+            store: await VaultBackupServiceFixtures.store(),
+            repositories: {'edge': FakeRestorableProfileRepository('edge')},
+          );
+
+          await expectLater(
+            service.createBackup(
+              vault: vault,
+              passphrase: Uint8List.fromList(utf8.encode('Password123!')),
+            ),
+            throwsA(
+              isA<PassphrasePolicyException>()
+                  .having((error) => error.code, 'code', 'weak_passphrase')
+                  .having(
+                    (error) => error.violation,
+                    'violation',
+                    PassphraseViolation.tooCommon,
+                  )
+                  .having(
+                    (error) => error.violation.code,
+                    'violation code',
+                    'too_common',
+                  ),
+            ),
+          );
+        });
+      });
     });
 
     group('When restoring an invalid vault backup', () {
