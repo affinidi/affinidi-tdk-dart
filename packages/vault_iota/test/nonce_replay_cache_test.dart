@@ -1,4 +1,4 @@
-import 'package:affinidi_tdk_vault_iota/src/utils/nonce_replay_cache.dart';
+import 'package:affinidi_tdk_vault_iota/affinidi_tdk_vault_iota.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -64,7 +64,19 @@ void main() {
       for (var i = 0; i < NonceReplayCache.maxEntries; i++) {
         expect(await cache.record('nonce-$i', exp), isTrue);
       }
-      expect(await cache.record('one-more', exp), isFalse);
+      // A full cache is not a replay, so it says so with its own code.
+      await expectLater(
+        cache.record('one-more', exp),
+        throwsA(
+          isA<TdkException>().having(
+            (e) => e.code,
+            'code',
+            TdkExceptionType.replayCacheFull.code,
+          ),
+        ),
+      );
+      // A nonce it already holds is still reported as a replay.
+      expect(await cache.record('nonce-0', exp), isFalse);
 
       clock = clock.add(const Duration(minutes: 6));
       expect(await cache.record('one-more', exp + 3600), isTrue);

@@ -17,6 +17,21 @@ class VaultDataManagerSharedAccessApiService
 
   consumer_iam.AuthzApi? _consumerAuthzApi;
 
+  /// Throws a [DioException] when [response] is not a 2xx.
+  ///
+  /// A caller's `validateStatus` can let an error response through without
+  /// an exception. These methods return nothing, so without this check a
+  /// failed change would look like a success.
+  static void _requireSuccess(Response<dynamic> response) {
+    final statusCode = response.statusCode;
+    if (statusCode != null && statusCode >= 200 && statusCode < 300) return;
+    throw DioException.badResponse(
+      statusCode: statusCode ?? 0,
+      requestOptions: response.requestOptions,
+      response: response,
+    );
+  }
+
   /// Converts [Permissions] to Consumer IAM rights list.
   List<consumer_iam.RightsEnum> _permissionsToConsumerRights(
     Permissions permissions,
@@ -102,15 +117,17 @@ class VaultDataManagerSharedAccessApiService
           permissionBuilder.build(),
         ]);
 
-      await _consumerAuthzApi!.updateAccessVfs(
-        granteeDid: granteeDid,
-        updateAccessInput: updateAccessInput.build(),
-        cancelToken: cancelToken,
-        headers: headers,
-        extra: extra,
-        validateStatus: validateStatus,
-        onSendProgress: onSendProgress,
-        onReceiveProgress: onReceiveProgress,
+      _requireSuccess(
+        await _consumerAuthzApi!.updateAccessVfs(
+          granteeDid: granteeDid,
+          updateAccessInput: updateAccessInput.build(),
+          cancelToken: cancelToken,
+          headers: headers,
+          extra: extra,
+          validateStatus: validateStatus,
+          onSendProgress: onSendProgress,
+          onReceiveProgress: onReceiveProgress,
+        ),
       );
     } on DioException catch (e, stackTrace) {
       final errorResponse = e.response;
@@ -180,14 +197,16 @@ class VaultDataManagerSharedAccessApiService
     }
 
     try {
-      await _consumerAuthzApi!.deleteAccessVfs(
-        granteeDid: granteeDid,
-        cancelToken: cancelToken,
-        headers: headers,
-        extra: extra,
-        validateStatus: validateStatus,
-        onSendProgress: onSendProgress,
-        onReceiveProgress: onReceiveProgress,
+      _requireSuccess(
+        await _consumerAuthzApi!.deleteAccessVfs(
+          granteeDid: granteeDid,
+          cancelToken: cancelToken,
+          headers: headers,
+          extra: extra,
+          validateStatus: validateStatus,
+          onSendProgress: onSendProgress,
+          onReceiveProgress: onReceiveProgress,
+        ),
       );
     } catch (e, stackTrace) {
       Error.throwWithStackTrace(
@@ -280,14 +299,16 @@ class VaultDataManagerSharedAccessApiService
     }
 
     try {
-      await _consumerAuthzApi!.deleteAccessVfs(
-        granteeDid: granteeDid,
-        cancelToken: cancelToken,
-        headers: headers,
-        extra: extra,
-        validateStatus: validateStatus,
-        onSendProgress: onSendProgress,
-        onReceiveProgress: onReceiveProgress,
+      _requireSuccess(
+        await _consumerAuthzApi!.deleteAccessVfs(
+          granteeDid: granteeDid,
+          cancelToken: cancelToken,
+          headers: headers,
+          extra: extra,
+          validateStatus: validateStatus,
+          onSendProgress: onSendProgress,
+          onReceiveProgress: onReceiveProgress,
+        ),
       );
     } catch (e, stackTrace) {
       Error.throwWithStackTrace(
@@ -359,15 +380,17 @@ class VaultDataManagerSharedAccessApiService
           permissionBuilders.map((b) => b.build()).toList(),
         );
 
-      await _consumerAuthzApi!.updateAccessVfs(
-        granteeDid: granteeDid,
-        updateAccessInput: updateAccessInput.build(),
-        cancelToken: cancelToken,
-        headers: headers,
-        extra: extra,
-        validateStatus: validateStatus,
-        onSendProgress: onSendProgress,
-        onReceiveProgress: onReceiveProgress,
+      _requireSuccess(
+        await _consumerAuthzApi!.updateAccessVfs(
+          granteeDid: granteeDid,
+          updateAccessInput: updateAccessInput.build(),
+          cancelToken: cancelToken,
+          headers: headers,
+          extra: extra,
+          validateStatus: validateStatus,
+          onSendProgress: onSendProgress,
+          onReceiveProgress: onReceiveProgress,
+        ),
       );
     } catch (e, stackTrace) {
       Error.throwWithStackTrace(

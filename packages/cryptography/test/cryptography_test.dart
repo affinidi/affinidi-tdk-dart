@@ -52,6 +52,70 @@ void main() {
         throwsArgumentError,
       );
     });
+
+    // A real 2048-bit public key, the size the vault serves today.
+    const realJwk = {
+      'kty': 'RSA',
+      'alg': 'RSAES_OAEP_SHA_256',
+      'n':
+          'rKMwmzMH5PEh0y-H93Pr9RCXpcBRwljOdQoZxMe9ZqQsElAJa2i_ltzm_U68PSz3sG'
+          '1klyAb-RwkPab3nSoODXjlSESZb2fLOGl2WEKrlY1esGn45hL4mxSUYaeVyXj3F0wC'
+          'WDZPxlS8PrUdnCB9oTjTRj2DKjPf4Hpi0eQVxsDF9zQiajaAS5WxVX86ZK5ueXw2ZP'
+          'gg4xRLtmIDE_GlWQ-6DD5N4yLQx72S48floaX2ycTNkyvEuTgmYgihB2qsa-NtiVoS'
+          'gTaLGPBE8sdx3KwAjSIrMDp9YIkHO7B27ujtiQP-HfrkF2WQWxbp7hXf8yGQ2gwijw'
+          'jjRZLEz9uEGQ',
+      'e': 'AQAB',
+    };
+
+    String exponentOf(BigInt value) {
+      var hex = value.toRadixString(16);
+      if (hex.length.isOdd) hex = '0$hex';
+      return base64Url
+          .encode([
+            for (var i = 0; i < hex.length; i += 2)
+              int.parse(hex.substring(i, i + 2), radix: 16),
+          ])
+          .replaceAll('=', '');
+    }
+
+    for (final (name, exponent) in [
+      ('65537', BigInt.from(65537)),
+      ('2^256 - 1', (BigInt.one << 256) - BigInt.one),
+    ]) {
+      test('it wraps data under a real 2048-bit key with exponent $name', () {
+        final ciphertext = cryptographyService.encryptWithRsaPublicKeyFromJwk(
+          jwk: {...realJwk, 'e': exponentOf(exponent)},
+          data: List<int>.filled(32, 7),
+        );
+
+        expect(ciphertext, hasLength(256));
+      });
+    }
+
+    for (final (name, exponent) in [
+      ('65538', BigInt.from(65538)),
+      ('2^256', BigInt.one << 256),
+      ('2^256 + 1', (BigInt.one << 256) + BigInt.one),
+    ]) {
+      test('it refuses the public exponent $name on a real key', () {
+        expect(
+          () => cryptographyService.encryptWithRsaPublicKeyFromJwk(
+            jwk: {...realJwk, 'e': exponentOf(exponent)},
+            data: [1, 2, 3],
+          ),
+          throwsA(
+            isA<ArgumentError>().having(
+              (error) => error.toString(),
+              'message',
+              allOf(
+                contains(exponent.toString()),
+                isNot(contains('Instance of')),
+              ),
+            ),
+          ),
+        );
+      });
+    }
   });
 
   group('createHash', () {

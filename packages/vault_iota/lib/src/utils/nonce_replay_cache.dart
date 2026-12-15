@@ -1,3 +1,6 @@
+import 'package:affinidi_tdk_common/affinidi_tdk_common.dart';
+
+import '../exceptions/tdk_exception_type.dart';
 import '../services/nonce_replay_store.dart';
 
 /// An in-memory cache that detects replayed OID4VP request nonces.
@@ -6,8 +9,8 @@ import '../services/nonce_replay_store.dart';
 /// kept until that expiry, so a request cannot be used twice while it is
 /// valid. Expired entries are purged lazily on every [record] call. At most
 /// [maxEntries] nonces are kept, which bounds memory however far away an
-/// `exp` is: past that, new requests are refused rather than older nonces
-/// forgotten.
+/// `exp` is: past that, new requests are refused with `replay_cache_full`
+/// rather than older nonces forgotten.
 ///
 /// OID4VP §11.2 requires wallets to enforce nonce uniqueness to prevent an
 /// attacker from replaying a captured JWT multiple times within its `exp`
@@ -28,8 +31,11 @@ class NonceReplayCache implements NonceReplayStore {
   final DateTime Function() _now;
   final Map<String, int> _seen = {};
 
-  /// Records [nonce] and returns `true` if it is fresh, `false` if replayed,
-  /// or if [maxEntries] unexpired nonces are already held.
+  /// Records [nonce] and returns `true` if it is fresh, or `false` if it is a
+  /// replay.
+  ///
+  /// Throws a [TdkException] with code `replay_cache_full` when [nonce] is
+  /// fresh but [maxEntries] unexpired nonces are already held.
   ///
   /// Parameters:
   /// * [nonce] - the nonce from the OID4VP JWT payload.
@@ -39,7 +45,14 @@ class NonceReplayCache implements NonceReplayStore {
     final now = _nowSeconds();
     _purgeExpired(now);
     if (_seen.containsKey(nonce)) return false;
-    if (_seen.length >= maxEntries) return false;
+    if (_seen.length >= maxEntries) {
+      throw TdkException(
+        message:
+            'Too many unexpired requests are held to check this one. '
+            'Try again once older requests expire.',
+        code: TdkExceptionType.replayCacheFull.code,
+      );
+    }
     _seen[nonce] = expEpochSeconds;
     return true;
   }

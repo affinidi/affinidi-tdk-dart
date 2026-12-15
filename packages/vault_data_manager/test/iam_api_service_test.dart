@@ -6,6 +6,7 @@ import 'package:built_collection/built_collection.dart';
 import 'package:dio/dio.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:test/test.dart';
+
 import 'fixtures/iam_api_service_fixtures.dart';
 import 'mocks/mock_iam_client.dart';
 
@@ -125,6 +126,110 @@ void main() {
               'unable_to_grant_access_already_granted',
             ),
           ),
+        );
+      });
+    });
+
+    group('When a custom validateStatus lets an error response through', () {
+      bool acceptAnyStatus(int? _) => true;
+
+      void updateAccessReturns(int statusCode) {
+        when(
+          () => mockConsumerAuthzApi.updateAccessVfs(
+            granteeDid: any(named: 'granteeDid'),
+            updateAccessInput: any(named: 'updateAccessInput'),
+            cancelToken: any(named: 'cancelToken'),
+            headers: any(named: 'headers'),
+            extra: any(named: 'extra'),
+            validateStatus: any(named: 'validateStatus'),
+            onSendProgress: any(named: 'onSendProgress'),
+            onReceiveProgress: any(named: 'onReceiveProgress'),
+          ),
+        ).thenAnswer(
+          (_) async => Response<consumer_iam.UpdateAccessOutput>(
+            requestOptions: RequestOptions(path: '/v1/authz/vfs/access'),
+            statusCode: statusCode,
+          ),
+        );
+      }
+
+      void deleteAccessReturns(int statusCode) {
+        when(
+          () => mockConsumerAuthzApi.deleteAccessVfs(
+            granteeDid: any(named: 'granteeDid'),
+            cancelToken: any(named: 'cancelToken'),
+            headers: any(named: 'headers'),
+            extra: any(named: 'extra'),
+            validateStatus: any(named: 'validateStatus'),
+            onSendProgress: any(named: 'onSendProgress'),
+            onReceiveProgress: any(named: 'onReceiveProgress'),
+          ),
+        ).thenAnswer(
+          (_) async => Response<dynamic>(
+            requestOptions: RequestOptions(path: '/v1/authz/vfs/access'),
+            statusCode: statusCode,
+          ),
+        );
+      }
+
+      Matcher throwsCode(String code) =>
+          throwsA(isA<TdkException>().having((e) => e.code, 'code', code));
+
+      test('granting profile access throws', () async {
+        updateAccessReturns(500);
+
+        await expectLater(
+          // ignore: deprecated_member_use_from_same_package
+          () => iamApiService.grantAccessVfs(
+            granteeDid: IamApiServiceFixtures.testGranteeDid,
+            permissions: Permissions.read,
+            validateStatus: acceptAnyStatus,
+          ),
+          throwsCode('unable_to_grant_access'),
+        );
+      });
+
+      test('setting item access throws', () async {
+        updateAccessReturns(403);
+
+        await expectLater(
+          () => iamApiService.setItemsAccessVfs(
+            granteeDid: IamApiServiceFixtures.testGranteeDid,
+            permissionGroups: [
+              (
+                itemIds: ['node-1'],
+                permissions: Permissions.read,
+                expiresAt: null,
+              ),
+            ],
+            validateStatus: acceptAnyStatus,
+          ),
+          throwsCode('unable_to_update_access'),
+        );
+      });
+
+      test('revoking profile access throws', () async {
+        deleteAccessReturns(500);
+
+        await expectLater(
+          () => iamApiService.revokeAccessVfs(
+            granteeDid: IamApiServiceFixtures.testGranteeDid,
+            validateStatus: acceptAnyStatus,
+          ),
+          throwsCode('unable_to_revoke_access'),
+        );
+      });
+
+      test('revoking item access throws', () async {
+        deleteAccessReturns(404);
+
+        await expectLater(
+          () => iamApiService.revokeItemsAccessVfs(
+            granteeDid: IamApiServiceFixtures.testGranteeDid,
+            itemIds: ['node-1'],
+            validateStatus: acceptAnyStatus,
+          ),
+          throwsCode('unable_to_revoke_access'),
         );
       });
     });

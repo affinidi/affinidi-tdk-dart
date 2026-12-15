@@ -405,7 +405,7 @@ class BaseCryptographyService implements CryptographyServiceInterface {
     // of 1 would leave the data unencrypted.
     if (e.isEven || e < _minRsaExponent || e.bitLength > 256) {
       throw ArgumentError.value(
-        e,
+        e.toString(),
         'jwk.e',
         'RSA exponent must be odd and from 65537 up to 2^256',
       );

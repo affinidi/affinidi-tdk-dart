@@ -1,3 +1,8 @@
+- `encryptWithRsaPublicKeyFromJwk` throws an `ArgumentError` for a key
+    weaker than NIST SP 800-56B allows: a modulus shorter than 2048 bits, or
+    an exponent that is even, below 65537, or 2^256 or more. The vault keys
+    served today are 2048 bits with exponent 65537.
+
 ## 4.0.0
 
 > Note: This release has breaking changes.

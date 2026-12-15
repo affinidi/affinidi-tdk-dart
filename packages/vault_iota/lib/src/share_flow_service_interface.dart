@@ -37,6 +37,7 @@ abstract interface class ShareFlowServiceInterface {
   ///   - `invalid_client_id_scheme`: when `client_id_scheme` is not `did`.
   ///   - `invalid_audience`: when the `aud` claim is present but does not match [walletDid] (or [walletDid] was omitted).
   ///   - `missing_client_id`, `invalid_response_mode`, `invalid_response_type`, `replay_detected`: when the corresponding request parameters fail validation.
+  ///   - `replay_cache_full`: when the request is fresh but the nonce replay store already holds as many unexpired nonces as it allows.
   ///
   /// Example:
   /// ```dart

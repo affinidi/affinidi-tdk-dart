@@ -50,6 +50,11 @@ abstract interface class CryptographyServiceInterface {
   });
 
   /// Encrypts the given data using an RSA public key from a JWK.
+  ///
+  /// Throws an [UnimplementedError] when `alg` is not `RSAES_OAEP_SHA_256`,
+  /// and an [ArgumentError] when the key is weaker than NIST SP 800-56B
+  /// allows: a modulus shorter than 2048 bits, or an exponent that is even,
+  /// below 65537 or 2^256 or more.
   List<int> encryptWithRsaPublicKeyFromJwk({
     required Map<String, dynamic> jwk,
     required List<int> data,

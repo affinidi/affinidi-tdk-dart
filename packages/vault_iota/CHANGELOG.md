@@ -1,3 +1,9 @@
+- The default `NonceReplayCache` holds at most 10,000 unexpired nonces.
+    When it is full, a fresh request is refused with the new code
+    `replay_cache_full`; `replay_detected` still means a replay. A custom
+    `NonceReplayStore` that cannot record a fresh nonce should throw rather
+    than return `false`.
+
 ## 1.0.3
 
  - **FIX**: require ssi 3.9.7 so JWT credentials with a forged issuer are rejected (#315).

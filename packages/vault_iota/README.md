@@ -302,7 +302,10 @@ is still within its `exp` window) throws a `TdkException` with code
 
 By default, nonces are tracked in an **in-memory cache** scoped to the
 `ShareFlowService` instance. This means replay protection does not survive a
-process restart. For persistent cross-session protection, implement the
+process restart. Each nonce is kept until the `exp` of its request. The cache
+holds at most 10,000 unexpired nonces; once it is full, a fresh request is
+refused with `replay_cache_full` rather than an older nonce being forgotten,
+and requests are accepted again as older ones expire. For persistent cross-session protection, implement the
 `NonceReplayStore` interface to back it with durable storage, then inject it
 via the `replayCache` parameter:
 
@@ -310,7 +313,8 @@ via the `replayCache` parameter:
 class MyPersistentNonceStore implements NonceReplayStore {
   @override
   Future<bool> record(String nonce, int expEpochSeconds) async {
-    // Check and store in your database; return false if already seen.
+    // Check and store in your database; return false only if already seen.
+    // If a fresh nonce cannot be stored, throw so the request is refused.
     return myDb.recordNonce(nonce, expEpochSeconds);
   }
 }
@@ -364,6 +368,7 @@ All errors are thrown as `TdkException` with one of the following codes:
 | `invalid_dcql_query` | The DCQL query is structurally invalid. |
 | `unsupported_multiple_idv_types` | An IDV input descriptor requests more than two VC types. |
 | `replay_detected` | The OID4VP request nonce has already been consumed — indicates a JWT replay attempt. |
+| `replay_cache_full` | The request is fresh, but the nonce replay store already holds as many unexpired nonces as it allows (10,000 for the default in-memory cache). The request is refused; it is not a replay. |
 | `empty_credentials` | `submitShareResponse` was called with an empty credentials list. |
 | `incomplete_credential_selection` | The selected credentials do not cover every required DCQL credential query. |
 | `submission_failed` | Submitting the VP to the verifier callback failed (network error, invalid state, or non-2xx response). |

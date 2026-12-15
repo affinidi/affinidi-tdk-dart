@@ -502,6 +502,48 @@ void main() {
         await expectLater(service.validateOid4vpRequest(uri), completes);
       });
 
+      test(
+        'a fresh request on a full cache throws replayCacheFull, not replayDetected',
+        () async {
+          when(
+            () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+          ).thenReturn(_baseDecodedPayload(nonce: 'fresh-nonce'));
+          when(
+            () => mockCryptography.verifyJwt(
+              jwtToken: any(named: 'jwtToken'),
+              didKey: any(named: 'didKey'),
+            ),
+          ).thenReturn(_validResult());
+          final cache = NonceReplayCache();
+          for (var i = 0; i < NonceReplayCache.maxEntries; i++) {
+            await cache.record('held-$i', 9999999999);
+          }
+          final serviceWithFullCache = ShareFlowService(
+            cryptography: mockCryptography,
+            replayCache: cache,
+          );
+
+          await expectLater(
+            () => serviceWithFullCache.validateOid4vpRequest(
+              Uri.parse('openid4vp://authorize?request=$validJwt'),
+            ),
+            throwsA(
+              isA<TdkException>()
+                  .having(
+                    (e) => e.code,
+                    'code',
+                    TdkExceptionType.replayCacheFull.code,
+                  )
+                  .having(
+                    (e) => e.message,
+                    'message',
+                    isNot(contains('replay')),
+                  ),
+            ),
+          );
+        },
+      );
+
       test('expired nonce is purged and can be reused', () async {
         // Use a past exp so the cache entry is immediately expired.
         final pastExp = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 1;

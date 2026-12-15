@@ -23,6 +23,14 @@ abstract interface class NonceReplayStore {
   ///   token can no longer be replayed.
   ///
   /// Returns `true` if [nonce] was previously unseen (the request is fresh), or
-  /// `false` if it has already been recorded (a replay).
+  /// `false` if it has already been recorded (a replay). Return `false` only
+  /// for a replay: `ShareFlowService` reports it as `replay_detected`.
+  ///
+  /// When [nonce] is fresh but cannot be recorded, for example because the
+  /// store is full, throw rather than return either value: `true` would
+  /// accept a request the store cannot protect, and `false` would report it
+  /// as a replay. The in-memory `NonceReplayCache` throws a `TdkException`
+  /// with code `replay_cache_full`, which `ShareFlowService` passes on
+  /// unchanged.
   Future<bool> record(String nonce, int expEpochSeconds);
 }
