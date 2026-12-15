@@ -143,16 +143,6 @@ class ShareFlowService implements ShareFlowServiceInterface {
       _throw('JWT iat is in the future.', TdkExceptionType.invalidOrExpiredJwt);
     }
 
-    // OID4VP §11.2: enforce nonce uniqueness to prevent replay within the
-    // JWT exp window.
-    // See: https://openid.net/specs/openid-4-verifiable-presentations-1_0.html#section-11.2
-    if (!await _replayCache.record(payload.nonce, payload.exp)) {
-      _throw(
-        'Request nonce has already been consumed. Possible JWT replay attack.',
-        TdkExceptionType.replayDetected,
-      );
-    }
-
     if (payload.responseMode != _directPost) {
       _throw(
         'Invalid response_mode: ${payload.responseMode}.',
@@ -167,6 +157,22 @@ class ShareFlowService implements ShareFlowServiceInterface {
       );
     }
 
-    return Oid4vpShareRequest.fromPayload(payload, jwtAssertion: jwtToken);
+    final shareRequest = Oid4vpShareRequest.fromPayload(
+      payload,
+      jwtAssertion: jwtToken,
+    );
+
+    // OID4VP §11.2: enforce nonce uniqueness to prevent replay within the
+    // JWT exp window. Recorded last, so a request refused for another reason
+    // does not hold a place in the replay store until its exp.
+    // See: https://openid.net/specs/openid-4-verifiable-presentations-1_0.html#section-11.2
+    if (!await _replayCache.record(payload.nonce, payload.exp)) {
+      _throw(
+        'Request nonce has already been consumed. Possible JWT replay attack.',
+        TdkExceptionType.replayDetected,
+      );
+    }
+
+    return shareRequest;
   }
 }

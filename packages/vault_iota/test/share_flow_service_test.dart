@@ -544,6 +544,42 @@ void main() {
         },
       );
 
+      test(
+        'a request refused for another reason does not use up its nonce',
+        () async {
+          var callCount = 0;
+          when(
+            () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+          ).thenAnswer((_) {
+            callCount++;
+            return _baseDecodedPayload(
+              nonce: 'shared-nonce',
+              responseMode: callCount == 1 ? 'fragment' : 'direct_post',
+            );
+          });
+          when(
+            () => mockCryptography.verifyJwt(
+              jwtToken: any(named: 'jwtToken'),
+              didKey: any(named: 'didKey'),
+            ),
+          ).thenReturn(_validResult());
+
+          final uri = Uri.parse('openid4vp://authorize?request=$validJwt');
+
+          await expectLater(
+            () => service.validateOid4vpRequest(uri),
+            throwsA(
+              isA<TdkException>().having(
+                (e) => e.code,
+                'code',
+                TdkExceptionType.invalidResponseMode.code,
+              ),
+            ),
+          );
+          await expectLater(service.validateOid4vpRequest(uri), completes);
+        },
+      );
+
       test('expired nonce is purged and can be reused', () async {
         // Use a past exp so the cache entry is immediately expired.
         final pastExp = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 1;

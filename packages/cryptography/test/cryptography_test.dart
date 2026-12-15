@@ -43,6 +43,30 @@ void main() {
       });
     }
 
+    test('it refuses a modulus longer than 16384 bits', () {
+      expect(
+        () => cryptographyService.encryptWithRsaPublicKeyFromJwk(
+          jwk: jwkWithModulusBits(16392),
+          data: [1, 2, 3],
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('it refuses an even modulus', () {
+      final even = List<int>.filled(256, 0xff)..[255] = 0xfe;
+      expect(
+        () => cryptographyService.encryptWithRsaPublicKeyFromJwk(
+          jwk: {
+            ...jwkWithModulusBits(2048),
+            'n': base64Url.encode(even).replaceAll('=', ''),
+          },
+          data: [1, 2, 3],
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('it refuses a modulus shorter than 2048 bits', () {
       expect(
         () => cryptographyService.encryptWithRsaPublicKeyFromJwk(

@@ -372,6 +372,7 @@ class BaseCryptographyService implements CryptographyServiceInterface {
   }
 
   static const _minRsaModulusBits = 2048;
+  static const _maxRsaModulusBits = 16384;
   static final _minRsaExponent = BigInt.from(65537);
 
   pc.RSAPublicKey _getRsaPublicKeyFromJwk(Map<String, dynamic> jwk) {
@@ -392,12 +393,16 @@ class BaseCryptographyService implements CryptographyServiceInterface {
 
     // The key comes from the server. A short modulus would wrap the data
     // under a key that can be factored, so anything below 2048 bits is
-    // refused.
-    if (n.bitLength < _minRsaModulusBits) {
+    // refused. An even modulus is not an RSA modulus, and a very long one
+    // would make every wrap slow.
+    if (n.isEven ||
+        n.bitLength < _minRsaModulusBits ||
+        n.bitLength > _maxRsaModulusBits) {
       throw ArgumentError.value(
         n.bitLength,
         'jwk.n',
-        'RSA modulus must be at least $_minRsaModulusBits bits',
+        'RSA modulus must be odd and from $_minRsaModulusBits to '
+            '$_maxRsaModulusBits bits',
       );
     }
 
