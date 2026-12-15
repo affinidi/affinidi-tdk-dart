@@ -2,7 +2,13 @@
     When it is full, a fresh request is refused with the new code
     `replay_cache_full`; `replay_detected` still means a replay. A custom
     `NonceReplayStore` that cannot record a fresh nonce should throw rather
-    than return `false`.
+    than return `false`. `TdkExceptionType` has the new value
+    `replayCacheFull`, so a `switch` that lists every value needs a case
+    for it.
+- `ShareFlowService` refuses a request whose `exp - iat` is longer than ten
+    minutes with `invalid_or_expired_jwt`, before its nonce is recorded, so
+    every stored nonce expires within about eleven minutes. Pass
+    `maxRequestLifetime` to allow longer-lived requests.
 
 ## 1.0.3
 

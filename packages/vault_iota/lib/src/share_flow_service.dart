@@ -13,6 +13,11 @@ import 'utils/nonce_replay_cache.dart';
 class ShareFlowService implements ShareFlowServiceInterface {
   final CryptographyServiceInterface _cryptography;
   final NonceReplayStore _replayCache;
+  final int _maxRequestLifetimeSeconds;
+
+  /// The longest request lifetime (`exp - iat`) accepted by default: ten
+  /// minutes, the default lifetime of an Iota request token.
+  static const defaultMaxRequestLifetime = Duration(minutes: 10);
 
   static const _directPost = 'direct_post';
   static const _vpToken = 'vp_token';
@@ -41,11 +46,25 @@ class ShareFlowService implements ShareFlowServiceInterface {
   ///   [NonceReplayCache] scoped to this instance. Inject a persistent
   ///   [NonceReplayStore] implementation for replay protection that survives
   ///   app restarts, or to share state across service instances.
+  /// * [maxRequestLifetime] - the longest `exp - iat` a request may have;
+  ///   longer-lived requests are refused before their nonce is recorded, so
+  ///   every nonce in the replay store expires soon after it is stored.
+  ///   Defaults to [defaultMaxRequestLifetime]. Must be positive.
   ShareFlowService({
     required CryptographyServiceInterface cryptography,
     NonceReplayStore? replayCache,
+    Duration maxRequestLifetime = defaultMaxRequestLifetime,
   }) : _cryptography = cryptography,
-       _replayCache = replayCache ?? NonceReplayCache();
+       _replayCache = replayCache ?? NonceReplayCache(),
+       _maxRequestLifetimeSeconds = maxRequestLifetime.inSeconds {
+    if (_maxRequestLifetimeSeconds <= 0) {
+      throw ArgumentError.value(
+        maxRequestLifetime.toString(),
+        'maxRequestLifetime',
+        'must be at least one second',
+      );
+    }
+  }
 
   @override
   Future<Oid4vpShareRequest> validateOid4vpRequest(
@@ -141,6 +160,18 @@ class ShareFlowService implements ShareFlowServiceInterface {
         DateTime.now().millisecondsSinceEpoch ~/ 1000 + _iatToleranceSeconds;
     if (payload.iat > iatBound) {
       _throw('JWT iat is in the future.', TdkExceptionType.invalidOrExpiredJwt);
+    }
+
+    // Refuse long-lived requests rather than forget nonces early: with iat
+    // bounded above, every nonce recorded below expires within the lifetime
+    // limit plus the iat tolerance, so the replay store empties on its own.
+    // Compared as a sum, which cannot overflow once iat is bounded above.
+    if (payload.exp > payload.iat + _maxRequestLifetimeSeconds) {
+      _throw(
+        'JWT lifetime (exp - iat) is longer than '
+        '$_maxRequestLifetimeSeconds seconds.',
+        TdkExceptionType.invalidOrExpiredJwt,
+      );
     }
 
     if (payload.responseMode != _directPost) {

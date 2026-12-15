@@ -305,7 +305,13 @@ By default, nonces are tracked in an **in-memory cache** scoped to the
 process restart. Each nonce is kept until the `exp` of its request. The cache
 holds at most 10,000 unexpired nonces; once it is full, a fresh request is
 refused with `replay_cache_full` rather than an older nonce being forgotten,
-and requests are accepted again as older ones expire. For persistent cross-session protection, implement the
+and requests are accepted again as older ones expire.
+
+A request whose `exp - iat` is longer than ten minutes is refused with
+`invalid_or_expired_jwt` before its nonce is recorded, so every stored nonce
+expires within about eleven minutes (ten plus the 60-second `iat` tolerance)
+and a full cache empties on its own. If your requests legitimately live
+longer, pass a larger `maxRequestLifetime` to `ShareFlowService`. For persistent cross-session protection, implement the
 `NonceReplayStore` interface to back it with durable storage, then inject it
 via the `replayCache` parameter:
 
@@ -354,7 +360,7 @@ All errors are thrown as `TdkException` with one of the following codes:
 | Code | Description |
 |------|-------------|
 | `parse_failure` | The `request` query parameter is absent, the JWT could not be decoded, or a required payload field is missing. |
-| `invalid_or_expired_jwt` | The JWT signature is invalid or the token has expired. |
+| `invalid_or_expired_jwt` | The JWT signature is invalid, the token has expired, or it lives longer than allowed (`exp - iat` over ten minutes by default). |
 | `invalid_client_id_scheme` | The `client_id_scheme` in the request is not `did`. |
 | `invalid_audience` | The JWT `aud` claim does not match the `walletDid` passed to `validateOid4vpRequest`. |
 | `missing_client_id` | The `client_id` field is missing from the request. |

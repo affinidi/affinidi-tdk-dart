@@ -33,7 +33,7 @@ abstract interface class ShareFlowServiceInterface {
   /// Throws:
   /// - [TdkException] if the URI cannot be parsed or validation fails.
   ///   - `parse_failure`: when the `request` query parameter is absent/malformed or the JWT payload cannot be decoded.
-  ///   - `invalid_or_expired_jwt`: when signature verification fails, the token is expired, or the `iat` claim is in the future.
+  ///   - `invalid_or_expired_jwt`: when signature verification fails, the token is expired, the `iat` claim is in the future, or `exp - iat` is longer than the service allows (ten minutes by default).
   ///   - `invalid_client_id_scheme`: when `client_id_scheme` is not `did`.
   ///   - `invalid_audience`: when the `aud` claim is present but does not match [walletDid] (or [walletDid] was omitted).
   ///   - `missing_client_id`, `invalid_response_mode`, `invalid_response_type`, `replay_detected`: when the corresponding request parameters fail validation.
