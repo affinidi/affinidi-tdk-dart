@@ -32,13 +32,22 @@ void main() {
   group('buildBrowserContextUrl', () {
     for (final url in [
       'https://issuer.example',
+      'https://issuer.example/base',
       'http://localhost:8080',
       'http://127.0.0.1:8080',
+      'http://[::1]:8080',
     ]) {
       test('accepts $url', () async {
         expect(await build(url), startsWith('$url/vdip/issuance?token='));
       });
     }
+
+    test('accepts an uppercase scheme and host, and lowercases them', () async {
+      expect(
+        await build('HTTP://LOCALHOST:8080'),
+        startsWith('http://localhost:8080/vdip/issuance?token='),
+      );
+    });
 
     for (final url in [
       'file:///etc/passwd',
@@ -49,8 +58,13 @@ void main() {
       'https://user:secret@issuer.example',
       'https://issuer.example/?next=elsewhere',
       'https://issuer.example/#fragment',
+      r'http://localhost:8080\@evil.example',
+      r'http://localhost\@evil.example',
+      'https://issuer.example ',
+      'https://issuer.example\n',
+      'http://10.0.2.2:8080',
     ]) {
-      test('refuses $url', () {
+      test('refuses ${Uri.encodeFull(url)}', () {
         expect(build(url), throwsStateError);
       });
     }

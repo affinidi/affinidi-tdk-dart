@@ -5,6 +5,7 @@ import 'package:ssi/ssi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../affinidi_tdk_vdip.dart';
+import 'base_issuer_url.dart';
 
 /// Implements the VDIP protocol for an issuer, handling feature disclosure queries and credential issuance requests.
 class VdipIssuer {
@@ -288,6 +289,10 @@ class VdipIssuer {
   }
 
   /// Sends a switch context message to the given [holderDid].
+  ///
+  /// Throws an [ArgumentError] unless [baseIssuerUrl] is an https URL, or
+  /// http on localhost, with no user info, query, fragment, backslash or
+  /// whitespace. Holders built on this toolkit refuse any other URL.
   Future<VdipSwitchContextMessage> sendSwitchContext({
     required String holderDid,
     required Uri baseIssuerUrl,
@@ -295,12 +300,12 @@ class VdipIssuer {
     required String threadId,
     List<Attachment>? attachments,
   }) async {
-    if (!baseIssuerUrl.hasScheme ||
-        (baseIssuerUrl.scheme != 'http' && baseIssuerUrl.scheme != 'https')) {
+    final checkedUrl = parseBaseIssuerUrl(baseIssuerUrl.toString());
+    if (checkedUrl == null) {
       throw ArgumentError.value(
         baseIssuerUrl,
         'baseIssuerUrl',
-        'Must have http or https scheme',
+        'Must be $baseIssuerUrlRule',
       );
     }
 
@@ -309,7 +314,7 @@ class VdipIssuer {
       to: [holderDid],
       threadId: threadId,
       body: VdipSwitchContextBody(
-        baseIssuerUrl: baseIssuerUrl.toString(),
+        baseIssuerUrl: checkedUrl.toString(),
         nonce: nonce,
       ).toJson(),
       attachments: attachments,

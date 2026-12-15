@@ -169,25 +169,48 @@ Future<void> main() async {
     onSwitchContext: (message) async {
       prettyPrint('Holder: Received Switch Context Message', object: message);
 
-      final verificationUrl = await vdipHolder.buildBrowserContextUrl(
-        switchContextMessage: message,
-      );
+      // The issuer chooses base_issuer_url, and the holder refuses one that
+      // is not https or loopback http. Handle that here: this example
+      // passes no onError, so an error escaping the callback would end the
+      // process.
+      final String verificationUrl;
+      try {
+        verificationUrl = await vdipHolder.buildBrowserContextUrl(
+          switchContextMessage: message,
+        );
+      } catch (error) {
+        print('Holder: Refused the switch context: $error\n');
+        return;
+      }
 
+      // The URL carries the holder token, so print it without the token.
+      final redactedUrl = Uri.parse(
+        verificationUrl,
+      ).replace(queryParameters: {'token': 'REDACTED'}).toString();
       prettyPrint(
         'Holder: Browser context URL built',
-        object: {'url': verificationUrl},
+        object: {'url': redactedUrl},
       );
 
       print('\n${'=' * 80}');
       print('BROWSER OPEN');
-      print('   $verificationUrl');
+      print('   $redactedUrl');
       print('=' * 80 + '\n');
 
-      /// Opens verification URL in the browser. The URL comes from the
-      /// issuer, so open it only if it is a web address.
-      final scheme = Uri.parse(verificationUrl).scheme;
-      if (scheme == 'https' || scheme == 'http') {
-        await Process.run('open', [verificationUrl]);
+      /// Opens verification URL in the browser. buildBrowserContextUrl
+      /// returns only https or loopback http URLs.
+      var opened = false;
+      try {
+        opened = (await Process.run('open', [verificationUrl])).exitCode == 0;
+      } on ProcessException {
+        opened = false;
+      }
+      if (!opened) {
+        print(
+          'Holder: Could not open a browser. Open this URL by hand; it '
+          'carries the holder token, valid for 15 minutes:\n'
+          '   $verificationUrl\n',
+        );
       }
 
       print(
@@ -305,7 +328,10 @@ Future<HttpServer> startIssuerServer({
   final server = await HttpServer.bind('localhost', 8080);
 
   server.listen((HttpRequest request) async {
-    // Enable CORS for the verification page, the only browser caller
+    // Enable CORS for the verification page, the only browser caller. This
+    // only limits which pages can read responses. It does not stop another
+    // site from sending a form POST to /verification-callback, which is a
+    // simple request; the token check in that handler is what protects it.
     request.response.headers.add(
       'Access-Control-Allow-Origin',
       'http://localhost:8081',

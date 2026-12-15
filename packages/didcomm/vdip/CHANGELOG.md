@@ -1,3 +1,10 @@
+- `VdipHolder.buildBrowserContextUrl` and `VdipIssuer.sendSwitchContext`
+    accept a `base_issuer_url` only when it is https, or http on localhost,
+    with no user info, query, fragment, backslash or whitespace. The holder
+    throws a `StateError` and the issuer an `ArgumentError` otherwise. An
+    issuer on `http://10.0.2.2` or another plain-http host must move to
+    https, or to `adb reverse` and `http://localhost`.
+
 ## 2.0.6
 
  - **FIX**: require ssi 3.9.7 so JWT credentials with a forged issuer are rejected (#315).

@@ -5,6 +5,7 @@ import 'package:ssi/ssi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../affinidi_tdk_vdip.dart';
+import 'base_issuer_url.dart';
 
 /// Implements the VDIP protocol for a holder, supporting feature discovery and credential issuance flows.
 class VdipHolder {
@@ -219,6 +220,14 @@ class VdipHolder {
   }
 
   /// Builds the browser context URL for the given [switchContextMessage].
+  ///
+  /// The URL is built from the parsed `base_issuer_url`, so the address the
+  /// app opens is the one that was checked.
+  ///
+  /// Throws a [StateError] if the message has no thread id, or if
+  /// `base_issuer_url` is not an https URL, or http on localhost, or has user
+  /// info, a query, a fragment, a backslash or whitespace. The issuer chooses
+  /// that URL, so handle the error, for example by refusing the switch.
   Future<String> buildBrowserContextUrl({
     required VdipSwitchContextMessage switchContextMessage,
     Duration tokenExpiration = const Duration(minutes: 15),
@@ -230,7 +239,13 @@ class VdipHolder {
     }
 
     final body = switchContextMessage.switchContext;
-    _checkBaseIssuerUrl(body.baseIssuerUrl);
+    final baseUri = parseBaseIssuerUrl(body.baseIssuerUrl);
+    if (baseUri == null) {
+      // The value comes from the issuer, so the message does not repeat it.
+      throw StateError(
+        'Switch context base_issuer_url must be $baseIssuerUrlRule.',
+      );
+    }
 
     final requestJwt = await _buildRequestJwt(
       nonce: body.nonce,
@@ -238,33 +253,12 @@ class VdipHolder {
       tokenExpiration: tokenExpiration,
     );
 
-    return '${body.baseIssuerUrl}/vdip/issuance?token=$requestJwt';
-  }
-
-  static const _loopbackHosts = {'localhost', '127.0.0.1', '::1'};
-
-  /// The issuer names [baseIssuerUrl] and the app opens the URL built from
-  /// it, so accept only a web address: https, or http on this machine for
-  /// local development, with no user info, query or fragment. Anything else,
-  /// such as a file path or an app link, throws a [StateError].
-  static void _checkBaseIssuerUrl(String baseIssuerUrl) {
-    final uri = Uri.tryParse(baseIssuerUrl);
-    final isWebAddress =
-        uri != null &&
-        uri.host.isNotEmpty &&
-        uri.userInfo.isEmpty &&
-        !uri.hasQuery &&
-        !uri.hasFragment &&
-        (uri.scheme == 'https' ||
-            (uri.scheme == 'http' && _loopbackHosts.contains(uri.host)));
-
-    if (!isWebAddress) {
-      // The value comes from the issuer, so the message does not repeat it.
-      throw StateError(
-        'Switch context base_issuer_url must be an https URL, or http on '
-        'localhost, with no user info, query or fragment.',
-      );
-    }
+    return baseUri
+        .replace(
+          path: '${baseUri.path}/vdip/issuance',
+          queryParameters: {'token': requestJwt},
+        )
+        .toString();
   }
 
   Future<String> _buildRequestJwt({
