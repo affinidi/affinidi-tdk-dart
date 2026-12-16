@@ -120,6 +120,63 @@ void main() {
       },
     );
 
+    group('and a look-alike sits inside a common word', () {
+      for (final passphrase in [
+        'Pass@word123!',
+        r'Pass$word123!',
+        'Sum@mer-2024!',
+      ]) {
+        test('it returns the too-common violation for $passphrase', () {
+          expect(
+            policy.validate(passphraseBytes(passphrase)),
+            equals(PassphraseViolation.tooCommon),
+          );
+        });
+      }
+    });
+
+    group('and a common word is said again with digits between', () {
+      for (final passphrase in ['Password1Password!', 'Summer2024Summer!']) {
+        test('it returns the too-common violation for $passphrase', () {
+          expect(
+            policy.validate(passphraseBytes(passphrase)),
+            equals(PassphraseViolation.tooCommon),
+          );
+        });
+      }
+    });
+
+    group('and a blank Hangul filler sits in or next to a common word', () {
+      for (final filler in ['ᅟ', 'ᅠ', 'ㅤ', 'ﾠ']) {
+        final name = filler.codeUnitAt(0).toRadixString(16).toUpperCase();
+        for (final (where, passphrase) in [
+          ('inside', 'Pass${filler}word123!'),
+          ('after', 'Password123!$filler'),
+          ('before', '${filler}Password123!'),
+        ]) {
+          test('it returns the too-common violation for U+$name $where', () {
+            expect(
+              policy.validate(passphraseBytes(passphrase)),
+              equals(PassphraseViolation.tooCommon),
+            );
+          });
+        }
+      }
+    });
+
+    group('and symbols sit inside words that are not common', () {
+      for (final passphrase in [
+        'Restaurant-Blue-77',
+        r'Blue$ky-Harbour-42',
+        'Rock&Roll-Forever-9',
+        'Mount@in-River-2024',
+      ]) {
+        test('it accepts $passphrase', () {
+          expect(policy.validate(passphraseBytes(passphrase)), isNull);
+        });
+      }
+    });
+
     group('and the letters are a short run or a short piece repeated', () {
       for (final passphrase in [
         'Abc123456789!',
@@ -204,6 +261,17 @@ void main() {
           expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
         });
       }
+    });
+  });
+
+  group('When validating a custom PassphrasePolicy', () {
+    const policy = PassphrasePolicy(minLength: 16);
+
+    test('it refuses common passphrases by default', () {
+      expect(
+        policy.validate(passphraseBytes('Password12345678!')),
+        equals(PassphraseViolation.tooCommon),
+      );
     });
   });
 

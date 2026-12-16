@@ -95,8 +95,10 @@ class PassphrasePolicy {
   /// A look-alike right next to the word may be a substituted letter rather
   /// than decoration (`Ch4ng3m3!!!` is `changeme`, `1L0v3Y0u!` is `iloveyou`,
   /// `$Password1!` is `password`), so up to [_maxEdgeLookAlikes] of them at
-  /// each end are also tried as letters. That is at most 25 candidates, so
-  /// the cost stays linear in the length.
+  /// each end are also tried as letters. A look-alike inside the word may be
+  /// decoration instead (`Pass@word1!` is `password`, not `passaword`), so
+  /// the letters alone are one more candidate. That is at most 26
+  /// candidates, so the cost stays linear in the length.
   static bool _isCommon(Uint8List passphrase) {
     // Undecodable bytes become U+FFFD, so the check still runs on the rest.
     // One entry per code point, so a letter outside the Basic Multilingual
@@ -116,7 +118,7 @@ class PassphrasePolicy {
         if (_isCommonCore(_core(chars, start - j, end + k))) return true;
       }
     }
-    return false;
+    return _isCommonWordOrRepeat(_lettersOnly(chars, start, end));
   }
 
   static const _maxEdgeLookAlikes = 4;
@@ -133,6 +135,24 @@ class PassphrasePolicy {
       if (_isLetter(letter)) core.write(letter);
     }
     return core.toString();
+  }
+
+  /// The letters of `chars[from, to)`, with everything else dropped.
+  static String _lettersOnly(List<String> chars, int from, int to) {
+    final letters = StringBuffer();
+    for (var i = from; i < to; i++) {
+      if (_isLetter(chars[i])) letters.write(chars[i]);
+    }
+    return letters.toString();
+  }
+
+  /// Whether [word] is a common word, or one said more than once, such as
+  /// `summersummer` from `Summer2024Summer!`.
+  static bool _isCommonWordOrRepeat(String word) {
+    if (word.isEmpty) return false;
+    if (_commonWords.contains(word)) return true;
+    final unit = _repeatedUnit(word);
+    return unit.length != word.length && _commonWords.contains(unit);
   }
 
   static bool _isCommonCore(String word) {
@@ -187,13 +207,20 @@ class PassphrasePolicy {
   }
 
   /// Whether [char], one lowercased code point, is a letter in any script.
+  /// The Hangul fillers count as letters in Unicode but show as blank, so
+  /// they are decoration here, like a space.
   static bool _isLetter(String char) {
     final unit = char.codeUnitAt(0);
     if (unit < 0x80) return unit >= 0x61 && unit <= 0x7a;
+    if (_blankLetters.contains(unit)) return false;
     return _letter.hasMatch(char);
   }
 
   static final _letter = RegExp(r'\p{L}', unicode: true);
+
+  /// Hangul choseong and jungseong fillers, Hangul filler and halfwidth
+  /// Hangul filler.
+  static const _blankLetters = {0x115f, 0x1160, 0x3164, 0xffa0};
 
   static const _lookAlikes = {
     '@': 'a',
