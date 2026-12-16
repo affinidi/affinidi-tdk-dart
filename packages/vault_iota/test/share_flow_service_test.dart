@@ -24,27 +24,31 @@ Map<String, dynamic> _baseDecodedPayload({
   String responseType = 'vp_token',
   String responseMode = 'direct_post',
   String? scope = 'openid',
-  int exp = 9999999999,
-  int iat = 1000000000,
+  int? exp,
+  int? iat,
   String? aud,
   Map<String, dynamic>? presentationDefinition,
-}) => {
-  'nonce': nonce,
-  'state': state,
-  'client_id': clientId,
-  'client_id_scheme': clientIdScheme,
-  if (clientMetadata != null) 'client_metadata': clientMetadata,
-  'response_uri': responseUri,
-  'response_type': responseType,
-  'response_mode': responseMode,
-  if (scope != null) 'scope': scope,
-  'exp': exp,
-  'iat': iat,
-  if (aud != null) 'aud': aud,
-  'presentation_definition':
-      presentationDefinition ??
-      {'id': 'pd-1', 'input_descriptors': <Map<String, dynamic>>[]},
-};
+}) {
+  // A request issued now that lives five minutes, unless a test says otherwise.
+  final issuedAt = iat ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  return {
+    'nonce': nonce,
+    'state': state,
+    'client_id': clientId,
+    'client_id_scheme': clientIdScheme,
+    if (clientMetadata != null) 'client_metadata': clientMetadata,
+    'response_uri': responseUri,
+    'response_type': responseType,
+    'response_mode': responseMode,
+    if (scope != null) 'scope': scope,
+    'exp': exp ?? issuedAt + 300,
+    'iat': issuedAt,
+    if (aud != null) 'aud': aud,
+    'presentation_definition':
+        presentationDefinition ??
+        {'id': 'pd-1', 'input_descriptors': <Map<String, dynamic>>[]},
+  };
+}
 
 void main() {
   late MockCryptographyService mockCryptography;
@@ -443,6 +447,138 @@ void main() {
       });
     });
 
+    group('and the request lives longer than allowed', () {
+      int nowSeconds() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+      void stubValidSignature() => when(
+        () => mockCryptography.verifyJwt(
+          jwtToken: any(named: 'jwtToken'),
+          didKey: any(named: 'didKey'),
+        ),
+      ).thenReturn(_validResult());
+
+      Matcher refusedForLifetime() => throwsA(
+        isA<TdkException>()
+            .having(
+              (e) => e.code,
+              'code',
+              TdkExceptionType.invalidOrExpiredJwt.code,
+            )
+            .having((e) => e.message, 'message', contains('lifetime')),
+      );
+
+      final uri = Uri.parse('openid4vp://authorize?request=$validJwt');
+
+      test(
+        'refuses exp - iat over ten minutes and leaves the nonce unused',
+        () async {
+          final iat = nowSeconds();
+          stubValidSignature();
+          when(
+            () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+          ).thenReturn(
+            _baseDecodedPayload(nonce: 'long-lived', iat: iat, exp: iat + 601),
+          );
+
+          await expectLater(
+            () => service.validateOid4vpRequest(uri),
+            refusedForLifetime(),
+          );
+
+          when(
+            () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+          ).thenReturn(
+            _baseDecodedPayload(nonce: 'long-lived', iat: iat, exp: iat + 600),
+          );
+          await expectLater(service.validateOid4vpRequest(uri), completes);
+        },
+      );
+
+      test('refuses a lifetime that would overflow exp - iat', () async {
+        stubValidSignature();
+        when(
+          () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+        ).thenReturn(
+          _baseDecodedPayload(
+            nonce: 'overflow',
+            iat: -2,
+            exp: 9223372036854775807,
+          ),
+        );
+
+        await expectLater(
+          () => service.validateOid4vpRequest(uri),
+          refusedForLifetime(),
+        );
+      });
+
+      test('accepts a longer lifetime when the service allows it', () async {
+        final iat = nowSeconds();
+        stubValidSignature();
+        final hourService = ShareFlowService(
+          cryptography: mockCryptography,
+          maxRequestLifetime: const Duration(hours: 1),
+        );
+
+        when(
+          () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+        ).thenReturn(
+          _baseDecodedPayload(nonce: 'hour-1', iat: iat, exp: iat + 3600),
+        );
+        await expectLater(hourService.validateOid4vpRequest(uri), completes);
+
+        when(
+          () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+        ).thenReturn(
+          _baseDecodedPayload(nonce: 'hour-2', iat: iat, exp: iat + 3601),
+        );
+        await expectLater(
+          () => hourService.validateOid4vpRequest(uri),
+          refusedForLifetime(),
+        );
+      });
+
+      test('refuses a maxRequestLifetime that is not positive', () {
+        expect(
+          () => ShareFlowService(
+            cryptography: mockCryptography,
+            maxRequestLifetime: Duration.zero,
+          ),
+          throwsArgumentError,
+        );
+      });
+
+      test(
+        'signed requests with a far exp cannot fill the replay cache',
+        () async {
+          stubValidSignature();
+          final iat = nowSeconds();
+          var sent = 0;
+          when(
+            () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+          ).thenAnswer(
+            (_) => _baseDecodedPayload(
+              nonce: 'flood-${sent++}',
+              iat: iat,
+              exp: iat + 10 * 365 * 24 * 3600,
+            ),
+          );
+          for (var i = 0; i < NonceReplayCache.maxEntries; i++) {
+            try {
+              await service.validateOid4vpRequest(uri);
+            } on TdkException catch (_) {
+              // Refused; what matters is that it holds no place in the cache.
+            }
+          }
+
+          when(
+            () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+          ).thenReturn(_baseDecodedPayload(nonce: 'honest'));
+          await expectLater(service.validateOid4vpRequest(uri), completes);
+        },
+      );
+    });
+
     group('and the nonce is replayed', () {
       test('second call with same nonce throws replayDetected', () async {
         when(
@@ -501,6 +637,84 @@ void main() {
         await expectLater(service.validateOid4vpRequest(uri), completes);
         await expectLater(service.validateOid4vpRequest(uri), completes);
       });
+
+      test(
+        'a fresh request on a full cache throws replayCacheFull, not replayDetected',
+        () async {
+          when(
+            () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+          ).thenReturn(_baseDecodedPayload(nonce: 'fresh-nonce'));
+          when(
+            () => mockCryptography.verifyJwt(
+              jwtToken: any(named: 'jwtToken'),
+              didKey: any(named: 'didKey'),
+            ),
+          ).thenReturn(_validResult());
+          final cache = NonceReplayCache();
+          for (var i = 0; i < NonceReplayCache.maxEntries; i++) {
+            await cache.record('held-$i', 9999999999);
+          }
+          final serviceWithFullCache = ShareFlowService(
+            cryptography: mockCryptography,
+            replayCache: cache,
+          );
+
+          await expectLater(
+            () => serviceWithFullCache.validateOid4vpRequest(
+              Uri.parse('openid4vp://authorize?request=$validJwt'),
+            ),
+            throwsA(
+              isA<TdkException>()
+                  .having(
+                    (e) => e.code,
+                    'code',
+                    TdkExceptionType.replayCacheFull.code,
+                  )
+                  .having(
+                    (e) => e.message,
+                    'message',
+                    isNot(contains('replay')),
+                  ),
+            ),
+          );
+        },
+      );
+
+      test(
+        'a request refused for another reason does not use up its nonce',
+        () async {
+          var callCount = 0;
+          when(
+            () => mockCryptography.decodeJwtToken(token: any(named: 'token')),
+          ).thenAnswer((_) {
+            callCount++;
+            return _baseDecodedPayload(
+              nonce: 'shared-nonce',
+              responseMode: callCount == 1 ? 'fragment' : 'direct_post',
+            );
+          });
+          when(
+            () => mockCryptography.verifyJwt(
+              jwtToken: any(named: 'jwtToken'),
+              didKey: any(named: 'didKey'),
+            ),
+          ).thenReturn(_validResult());
+
+          final uri = Uri.parse('openid4vp://authorize?request=$validJwt');
+
+          await expectLater(
+            () => service.validateOid4vpRequest(uri),
+            throwsA(
+              isA<TdkException>().having(
+                (e) => e.code,
+                'code',
+                TdkExceptionType.invalidResponseMode.code,
+              ),
+            ),
+          );
+          await expectLater(service.validateOid4vpRequest(uri), completes);
+        },
+      );
 
       test('expired nonce is purged and can be reused', () async {
         // Use a past exp so the cache entry is immediately expired.
