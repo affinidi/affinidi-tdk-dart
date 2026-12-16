@@ -1,5 +1,7 @@
-- BREAKING CHANGE: `PassphrasePolicy.standard` refuses common passphrases,
-    such as `Password123!`, with the new violation
+- BREAKING CHANGE: `PassphrasePolicy` refuses common passphrases, such as
+    `Password123!`, by default (`rejectCommon` is `true`). That covers
+    `PassphrasePolicy.standard` and any policy built without
+    `rejectCommon: false`. A refused passphrase gives the new violation
     `PassphraseViolation.tooCommon` (`too_common`). `createBackup` now throws
     `PassphrasePolicyException` with that violation for passphrases that 4.0.x
     accepted, so map `too_common` to a message. A `switch` over
