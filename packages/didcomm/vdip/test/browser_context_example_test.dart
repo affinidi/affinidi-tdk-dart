@@ -1,9 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:affinidi_tdk_didcomm_mediator_client/affinidi_tdk_didcomm_mediator_client.dart';
+import 'package:affinidi_tdk_vdip/affinidi_tdk_vdip.dart';
+import 'package:ssi/ssi.dart';
 import 'package:test/test.dart';
 
 import '../example/browser_context_example.dart';
+import 'test_utils.dart';
 
 void main() {
   group('browser context example', () {
@@ -119,6 +123,7 @@ void main() {
       Map<String, String>? query,
       String? fromOrigin,
       Map<String, String>? form,
+      String? rawBody,
     }) async {
       final client = HttpClient();
       addTearDown(() => client.close(force: true));
@@ -129,15 +134,26 @@ void main() {
       if (fromOrigin != null) {
         request.headers.set('origin', fromOrigin);
       }
-      if (form != null) {
+      if (form != null || rawBody != null) {
         request.headers.contentType = ContentType(
           'application',
           'x-www-form-urlencoded',
           charset: 'utf-8',
         );
-        request.write(Uri(queryParameters: form).query);
+        request.write(rawBody ?? Uri(queryParameters: form).query);
       }
       return request.close();
+    }
+
+    Future<void> useIssuerAt(Uri callbackUrl, {Duration? timeout}) async {
+      await verifier.close(force: true);
+      verifier = await startVerificationServer(
+        callbackSecret: secret,
+        port: 0,
+        issuerCallbackUrl: callbackUrl,
+        issuerTimeout: timeout ?? const Duration(seconds: 10),
+      );
+      origin = 'http://localhost:${verifier.port}';
     }
 
     Future<int> decide(Map<String, String> form, {String? fromOrigin}) async {
@@ -248,6 +264,120 @@ void main() {
       );
       expect(response.headers.value('cache-control'), 'no-store');
       expect(response.headers.value('referrer-policy'), 'same-origin');
+    });
+
+    test('an Issuer Server that cannot be reached gives 502', () async {
+      final closed = await HttpServer.bind('localhost', 0);
+      final closedPort = closed.port;
+      await closed.close(force: true);
+      await useIssuerAt(
+        Uri.parse('http://localhost:$closedPort/verification-callback'),
+      );
+      final state = await openPage();
+
+      expect(
+        await decide({'state': state, 'approved': 'true'}),
+        HttpStatus.badGateway,
+      );
+    });
+
+    test('an Issuer Server that does not answer gives 502', () async {
+      // Accepts the connection and never answers.
+      final silent = await HttpServer.bind('localhost', 0);
+      addTearDown(() => silent.close(force: true));
+      silent.listen((_) {});
+      await useIssuerAt(
+        Uri.parse('http://localhost:${silent.port}/verification-callback'),
+        timeout: const Duration(milliseconds: 500),
+      );
+      final state = await openPage();
+      final stopwatch = Stopwatch()..start();
+
+      expect(
+        await decide({'state': state, 'approved': 'true'}),
+        HttpStatus.badGateway,
+      );
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+    });
+
+    test('a decision body that cannot be read gives 400', () async {
+      final response = await send(
+        'POST',
+        '/decision',
+        fromOrigin: origin,
+        rawBody: 'state=%zz',
+      );
+      await response.drain<void>();
+
+      expect(response.statusCode, HttpStatus.badRequest);
+      expect(callbacks, isEmpty);
+    });
+  });
+
+  group('issuer server', () {
+    late String secret;
+    late HttpServer server;
+
+    setUp(() async {
+      secret = newCallbackSecret();
+      final mockMediator = await MockMediator.init(keyType: KeyType.p256);
+      final issuerDidManager = await createDidManager(
+        didMethod: 'did:key',
+        keyType: KeyType.p256,
+      );
+      await mockMediator.addClientForDidManager(issuerDidManager);
+
+      server = await startIssuerServer(
+        vdipIssuer: VdipIssuer(
+          didManager: issuerDidManager,
+          mediatorClient: mockMediator.clients[issuerDidManager]!,
+          featureDisclosures: FeatureDiscoveryHelper.vdipIssuerDisclosures,
+        ),
+        issuerSigner: await issuerDidManager.getSigner(
+          issuerDidManager.assertionMethod.first,
+        ),
+        callbackSecret: secret,
+        port: 0,
+      );
+    });
+
+    tearDown(() => server.close(force: true));
+
+    Future<int> callback(String body, {String? withSecret}) async {
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.postUrl(
+        Uri.parse('http://localhost:${server.port}/verification-callback'),
+      );
+      if (withSecret != null) {
+        request.headers.set(callbackSecretHeader, withSecret);
+      }
+      request.write(body);
+      final response = await request.close();
+      await response.drain<void>();
+      return response.statusCode;
+    }
+
+    test('a callback without the secret gets 401', () async {
+      expect(
+        await callback('token=a.b.c&verified=true'),
+        HttpStatus.unauthorized,
+      );
+    });
+
+    test('a token that cannot be read gets 400, not a crash', () async {
+      for (final body in [
+        'token=short&verified=true',
+        'token=not.a.jwt&verified=true',
+        'token=%zz',
+        'verified=true',
+      ]) {
+        expect(
+          await callback(body, withSecret: secret),
+          HttpStatus.badRequest,
+          reason: body,
+        );
+      }
     });
   });
 }

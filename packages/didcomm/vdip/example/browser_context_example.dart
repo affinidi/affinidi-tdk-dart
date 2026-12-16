@@ -437,8 +437,9 @@ Future<HttpServer> startIssuerServer({
   required VdipIssuer vdipIssuer,
   required DidSigner issuerSigner,
   required String callbackSecret,
+  int port = 8080,
 }) async {
-  final server = await HttpServer.bind('localhost', 8080);
+  final server = await HttpServer.bind('localhost', port);
 
   // No CORS headers: browsers only follow redirects here. The verification
   // page posts to its own server, which calls this one.
@@ -477,31 +478,25 @@ Future<HttpServer> startIssuerServer({
         return;
       }
 
-      final body = await request
-          .cast<List<int>>()
-          .transform(const Utf8Decoder())
-          .join();
-      final data = Uri.splitQueryString(body);
-
-      final token = data['token'];
-      final verified = data['verified'] == 'true';
-
-      print('Issuer Server: Verification callback received');
-      print('   - Token: ${token?.substring(0, 20)}...');
-      print('   - Verified: $verified\n');
-
+      final data = await _readForm(request);
+      final token = data?['token'];
       if (token == null) {
         request.response.statusCode = HttpStatus.badRequest;
         request.response.write('Missing token');
         await request.response.close();
         return;
       }
+      final verified = data!['verified'] == 'true';
 
-      // First, decode the token to extract the nonce
-      final decodedToken = JwtHelper.decode(serializedJwt: token);
-      final nonce = decodedToken.claims['nonce'] as String?;
+      // First, decode the token to extract the nonce. The token came from a
+      // browser link and nothing has verified it yet.
+      final nonce = _extractNonceFromToken(token);
 
-      if (nonce == null) {
+      print('Issuer Server: Verification callback received');
+      print('   - Nonce: $nonce');
+      print('   - Verified: $verified\n');
+
+      if (nonce.isEmpty) {
         print('Issuer: No nonce found in token');
         request.response.statusCode = HttpStatus.badRequest;
         request.response.write('Invalid token: missing nonce');
@@ -550,6 +545,9 @@ Future<HttpServer> startIssuerServer({
 
       // Use each verification once. Take it out of the store before issuing,
       // with no await in between, so a repeated callback cannot issue twice.
+      // A callback that overlaps this one, while its token check above is
+      // running, gets 409 here; a later one finds no entry above and gets
+      // 401.
       if (takePendingVerification(nonce) == null) {
         print('Issuer: Verification already used for nonce: $nonce');
         request.response.statusCode = HttpStatus.conflict;
@@ -589,15 +587,28 @@ Future<HttpServer> startIssuerServer({
         );
 
         final suite = LdVcDm2Suite();
-        final issuedCredential = await suite.issue(
-          unsignedData: unsignedCredential,
-          proofGenerator: DataIntegrityEcdsaJcsGenerator(signer: issuerSigner),
-        );
+        try {
+          final issuedCredential = await suite.issue(
+            unsignedData: unsignedCredential,
+            proofGenerator: DataIntegrityEcdsaJcsGenerator(
+              signer: issuerSigner,
+            ),
+          );
 
-        await vdipIssuer.sendIssuedCredentials(
-          holderDid: verificationRequest.holderDid,
-          verifiableCredential: issuedCredential,
-        );
+          await vdipIssuer.sendIssuedCredentials(
+            holderDid: verificationRequest.holderDid,
+            verifiableCredential: issuedCredential,
+          );
+        } catch (error) {
+          // The verification stays used: the credential may have gone out
+          // before the error, and putting it back could issue twice. The
+          // holder starts again with a new request.
+          print('Issuer: Could not issue the credential: $error\n');
+          request.response.statusCode = HttpStatus.internalServerError;
+          request.response.write('Could not issue the credential');
+          await request.response.close();
+          return;
+        }
 
         print('Issuer: Credential sent to holder!\n');
       } else {
@@ -627,6 +638,7 @@ Future<HttpServer> startVerificationServer({
   required String callbackSecret,
   int port = 8081,
   Uri? issuerCallbackUrl,
+  Duration issuerTimeout = const Duration(seconds: 10),
 }) async {
   final callbackUrl =
       issuerCallbackUrl ??
@@ -650,11 +662,12 @@ Future<HttpServer> startVerificationServer({
         return;
       }
 
-      final body = await request
-          .cast<List<int>>()
-          .transform(const Utf8Decoder())
-          .join();
-      final data = Uri.splitQueryString(body);
+      final data = await _readForm(request);
+      if (data == null) {
+        request.response.statusCode = HttpStatus.badRequest;
+        await request.response.close();
+        return;
+      }
 
       final session = takeVerificationSession(data['state']);
       if (session == null) {
@@ -664,13 +677,21 @@ Future<HttpServer> startVerificationServer({
         return;
       }
 
-      request.response.statusCode = await _reportDecisionToIssuer(
-        issuerCallbackUrl: callbackUrl,
-        token: session.token,
-        // The user's approval counts only with this server's own result.
-        verified: session.verified && data['approved'] == 'true',
-        callbackSecret: callbackSecret,
-      );
+      int status;
+      try {
+        status = await _reportDecisionToIssuer(
+          issuerCallbackUrl: callbackUrl,
+          token: session.token,
+          // The user's approval counts only with this server's own result.
+          verified: session.verified && data['approved'] == 'true',
+          callbackSecret: callbackSecret,
+          timeout: issuerTimeout,
+        );
+      } on Exception catch (error) {
+        print('Verification Server: Could not reach the Issuer Server: $error');
+        status = HttpStatus.badGateway;
+      }
+      request.response.statusCode = status;
       await request.response.close();
       return;
     }
@@ -714,13 +735,17 @@ Future<HttpServer> startVerificationServer({
 
 /// Reports the verification result to the Issuer Server with the shared
 /// secret, and returns the Issuer Server's status code.
+///
+/// Throws when the Issuer Server cannot be reached, or does not answer
+/// within [timeout].
 Future<int> _reportDecisionToIssuer({
   required Uri issuerCallbackUrl,
   required String token,
   required bool verified,
   required String callbackSecret,
+  required Duration timeout,
 }) async {
-  final client = HttpClient();
+  final client = HttpClient()..connectionTimeout = timeout;
   try {
     final request = await client.postUrl(issuerCallbackUrl);
     request.headers.set(callbackSecretHeader, callbackSecret);
@@ -732,11 +757,21 @@ Future<int> _reportDecisionToIssuer({
     request.write(
       Uri(queryParameters: {'token': token, 'verified': '$verified'}).query,
     );
-    final response = await request.close();
-    await response.drain<void>();
+    final response = await request.close().timeout(timeout);
+    await response.drain<void>().timeout(timeout);
     return response.statusCode;
   } finally {
-    client.close();
+    client.close(force: true);
+  }
+}
+
+/// Reads a form-encoded request body, or returns null when it cannot be
+/// read.
+Future<Map<String, String>?> _readForm(HttpRequest request) async {
+  try {
+    return Uri.splitQueryString(await utf8.decoder.bind(request).join());
+  } catch (_) {
+    return null;
   }
 }
 
