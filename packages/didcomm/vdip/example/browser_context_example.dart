@@ -17,8 +17,9 @@ import '../../../integration_tests/test/test_config.dart';
 /// 2. Issuer responds with a Switch Context message containing a verification URL
 /// 3. Holder builds a browser context URL and simulates opening it
 /// 4. The URL redirects to a Verification Server (3rd party) with a simple HTML page
-/// 5. User clicks a button to submit verification data (boolean)
-/// 6. Verification Server sends the result back to Issuer Server
+/// 5. User clicks Approve or Deny on the page
+/// 6. Verification Server reports its own result, with the user's decision,
+///    to the Issuer Server
 /// 7. Issuer validates the verification and issues the credential
 /// 8. Holder receives the credential
 ///
@@ -42,15 +43,19 @@ const callbackSecretHeader = 'x-verification-secret';
 
 /// Creates the secret that the Verification Server and the Issuer Server
 /// share. The browser never sees it.
-String newCallbackSecret() {
+String newCallbackSecret() => _randomValue();
+
+String _randomValue() {
   final random = Random.secure();
   return base64UrlEncode(List<int>.generate(32, (_) => random.nextInt(256)));
 }
 
 /// Whether the [callbackSecretHeader] values are exactly [callbackSecret].
 ///
-/// Only the Verification Server knows the secret, so a browser or another
-/// caller cannot report a verification result to the Issuer Server.
+/// Only the Verification Server knows the secret, so only it can report a
+/// verification result to the Issuer Server. It reports one only for a page
+/// it served, once, when that page posts the user's decision; see
+/// [startVerificationServer].
 bool isFromVerificationServer(
   List<String>? headerValues,
   String callbackSecret,
@@ -76,6 +81,65 @@ bool isFromVerificationServer(
 /// it, so each verification issues at most one credential.
 VerificationRequest? takePendingVerification(String nonce) =>
     pendingVerifications.remove(nonce);
+
+/// A verification page that the Verification Server served, waiting for
+/// the user's decision.
+class VerificationSession {
+  VerificationSession({
+    required this.token,
+    required this.verified,
+    required this.expiresAt,
+  });
+
+  /// The holder token from the link the page was opened with.
+  final String token;
+
+  /// The outcome of the Verification Server's own checks, recorded when it
+  /// served the page.
+  final bool verified;
+
+  final DateTime expiresAt;
+}
+
+/// Pages the Verification Server served, by the one-time state in each.
+final Map<String, VerificationSession> verificationSessions = {};
+
+/// How long a served page can post a decision. The holder token in its
+/// link is valid for 15 minutes.
+const verificationSessionLifetime = Duration(minutes: 10);
+
+/// Records a page served for [token], with the outcome of the Verification
+/// Server's own checks, and returns the one-time state to put in the page.
+String startVerificationSession({
+  required String token,
+  required bool verified,
+  DateTime? now,
+}) {
+  final current = now ?? DateTime.now();
+  verificationSessions.removeWhere(
+    (_, session) => !session.expiresAt.isAfter(current),
+  );
+  final state = _randomValue();
+  verificationSessions[state] = VerificationSession(
+    token: token,
+    verified: verified,
+    expiresAt: current.add(verificationSessionLifetime),
+  );
+  return state;
+}
+
+/// Takes the session for [state] out of the store, so each page reports
+/// one decision. Returns null when there is none, or when it has expired.
+VerificationSession? takeVerificationSession(String? state, {DateTime? now}) {
+  if (state == null) {
+    return null;
+  }
+  final session = verificationSessions.remove(state);
+  if (session == null || !session.expiresAt.isAfter(now ?? DateTime.now())) {
+    return null;
+  }
+  return session;
+}
 
 class VerificationRequest {
   final String nonce;
@@ -376,30 +440,9 @@ Future<HttpServer> startIssuerServer({
 }) async {
   final server = await HttpServer.bind('localhost', 8080);
 
+  // No CORS headers: browsers only follow redirects here. The verification
+  // page posts to its own server, which calls this one.
   server.listen((HttpRequest request) async {
-    // Enable CORS for the verification page, the only browser caller. This
-    // only limits which pages can read responses. It does not stop another
-    // site from sending a form POST to /verification-callback, which is a
-    // simple request; the token check in that handler is what protects it.
-    request.response.headers.add(
-      'Access-Control-Allow-Origin',
-      'http://localhost:8081',
-    );
-    request.response.headers.add(
-      'Access-Control-Allow-Methods',
-      'GET, POST, OPTIONS',
-    );
-    request.response.headers.add(
-      'Access-Control-Allow-Headers',
-      'Content-Type',
-    );
-
-    if (request.method == 'OPTIONS') {
-      request.response.statusCode = HttpStatus.ok;
-      await request.response.close();
-      return;
-    }
-
     final uri = request.uri;
 
     // Handle VDIP issuance endpoint - redirects to verification server
@@ -576,36 +619,56 @@ Future<HttpServer> startIssuerServer({
   return server;
 }
 
-/// Starts the Verification Server that displays the verification UI
+/// Starts the Verification Server that displays the verification UI.
+///
+/// It reports a result to the Issuer Server at [issuerCallbackUrl] only for
+/// a page it served, once, when that page posts the user's decision.
 Future<HttpServer> startVerificationServer({
   required String callbackSecret,
+  int port = 8081,
+  Uri? issuerCallbackUrl,
 }) async {
-  final server = await HttpServer.bind('localhost', 8081);
+  final callbackUrl =
+      issuerCallbackUrl ??
+      Uri.parse('http://localhost:8080/verification-callback');
+  final server = await HttpServer.bind('localhost', port);
+  final ownOrigin = 'http://localhost:${server.port}';
 
   server.listen((HttpRequest request) async {
     final uri = request.uri;
 
-    // The verification page posts the user's decision here. The
-    // Verification Server, not the browser, reports it to the Issuer Server.
-    // A real verification service decides from its own checks.
+    // The verification page posts the user's decision here, with the
+    // one-time state it was served with. What the Issuer Server receives
+    // comes from that page's session, not from the post.
     if (uri.path == '/decision' && request.method == 'POST') {
+      // Browsers send Origin with every POST, so this refuses a form that
+      // another site posts here.
+      final origin = request.headers['origin'];
+      if (origin == null || origin.length != 1 || origin.single != ownOrigin) {
+        request.response.statusCode = HttpStatus.forbidden;
+        await request.response.close();
+        return;
+      }
+
       final body = await request
           .cast<List<int>>()
           .transform(const Utf8Decoder())
           .join();
       final data = Uri.splitQueryString(body);
-      final token = data['token'];
 
-      if (token == null) {
-        request.response.statusCode = HttpStatus.badRequest;
-        request.response.write('Missing token');
+      final session = takeVerificationSession(data['state']);
+      if (session == null) {
+        request.response.statusCode = HttpStatus.forbidden;
+        request.response.write('Unknown, used or expired verification');
         await request.response.close();
         return;
       }
 
       request.response.statusCode = await _reportDecisionToIssuer(
-        token: token,
-        approved: data['verified'] == 'true',
+        issuerCallbackUrl: callbackUrl,
+        token: session.token,
+        // The user's approval counts only with this server's own result.
+        verified: session.verified && data['approved'] == 'true',
         callbackSecret: callbackSecret,
       );
       await request.response.close();
@@ -616,14 +679,26 @@ Future<HttpServer> startVerificationServer({
     if (uri.path == '/verify' && uri.queryParameters.containsKey('token')) {
       final token = uri.queryParameters['token']!;
 
+      // A real verification service runs its own checks here, for example a
+      // document or liveness check, and records the outcome. This example
+      // has none: the user's review of the page stands in for them.
+      final state = startVerificationSession(token: token, verified: true);
+
       print('Verification Server: Serving verification page\n');
       print('=' * 80);
       print('BROWSER VERIFICATION PAGE');
       print('   Waiting for user to click Approve or Deny button...');
       print('=' * 80 + '\n');
 
-      request.response.headers.contentType = ContentType.html;
-      request.response.write(await _getVerificationHtml(token));
+      // The page carries a one-time state and its URL carries the holder
+      // token: keep it out of caches, frames and other sites' Referer.
+      request.response.headers
+        ..contentType = ContentType.html
+        ..set(HttpHeaders.cacheControlHeader, 'no-store')
+        ..set('Referrer-Policy', 'same-origin')
+        ..set('X-Frame-Options', 'DENY')
+        ..set('Content-Security-Policy', "frame-ancestors 'none'");
+      request.response.write(await _getVerificationHtml(token, state));
       await request.response.close();
       return;
     }
@@ -637,18 +712,17 @@ Future<HttpServer> startVerificationServer({
   return server;
 }
 
-/// Reports the user's decision to the Issuer Server with the shared secret,
-/// and returns the Issuer Server's status code.
+/// Reports the verification result to the Issuer Server with the shared
+/// secret, and returns the Issuer Server's status code.
 Future<int> _reportDecisionToIssuer({
+  required Uri issuerCallbackUrl,
   required String token,
-  required bool approved,
+  required bool verified,
   required String callbackSecret,
 }) async {
   final client = HttpClient();
   try {
-    final request = await client.postUrl(
-      Uri.parse('http://localhost:8080/verification-callback'),
-    );
+    final request = await client.postUrl(issuerCallbackUrl);
     request.headers.set(callbackSecretHeader, callbackSecret);
     request.headers.contentType = ContentType(
       'application',
@@ -656,7 +730,7 @@ Future<int> _reportDecisionToIssuer({
       charset: 'utf-8',
     );
     request.write(
-      Uri(queryParameters: {'token': token, 'verified': '$approved'}).query,
+      Uri(queryParameters: {'token': token, 'verified': '$verified'}).query,
     );
     final response = await request.close();
     await response.drain<void>();
@@ -678,8 +752,9 @@ String _extractNonceFromToken(String token) {
   }
 }
 
-/// Returns the HTML for the verification page
-Future<String> _getVerificationHtml(String token) async {
+/// Returns the HTML for the verification page, carrying the one-time
+/// [state] it posts back with the user's decision.
+Future<String> _getVerificationHtml(String token, String state) async {
   final nonce = _extractNonceFromToken(token);
 
   // Read HTML template from file
@@ -688,8 +763,8 @@ Future<String> _getVerificationHtml(String token) async {
 
   // Replace placeholders with actual values. The nonce comes from a token
   // nobody has verified yet, so escape it.
-  return htmlTemplate.replaceAll(
-    '{{NONCE}}',
-    const HtmlEscape().convert(nonce),
-  );
+  const escape = HtmlEscape();
+  return htmlTemplate
+      .replaceAll('{{STATE}}', escape.convert(state))
+      .replaceAll('{{NONCE}}', escape.convert(nonce));
 }
