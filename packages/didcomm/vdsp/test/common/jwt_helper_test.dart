@@ -281,6 +281,45 @@ void main() {
         });
 
         test(
+          'decodeAndVerify accepts no kid when the holder has one key',
+          () async {
+            final jwt = await JwtHelper.createAndSignJwt({
+              'sub': 'did:example:123',
+            }, _NoKidSigner(signerAdapter));
+
+            expect(_header(jwt).containsKey('kid'), isFalse);
+            expect(
+              JwtHelper.decodeAndVerify(
+                serializedJwt: jwt,
+                holderDidDocument: await didManager.getDidDocument(),
+              ).isVerified,
+              isTrue,
+            );
+          },
+        );
+
+        test('decodeAndVerify rejects no kid with an alg that does not match '
+            'the key, none and HS256 included', () async {
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': 'did:example:123',
+          }, _NoKidSigner(signerAdapter));
+          final holderDocument = await didManager.getDidDocument();
+          final allowed = testCase['allowedAlgs'] as Set<String>;
+
+          for (final alg in _jwtAlgs.difference(allowed)) {
+            final header = _header(jwt)..['alg'] = alg;
+            expect(
+              () => JwtHelper.decodeAndVerify(
+                serializedJwt: _withHeader(jwt, header),
+                holderDidDocument: holderDocument,
+              ),
+              throwsA(_ssiError(SsiExceptionType.unsupportedSignatureScheme)),
+              reason: alg,
+            );
+          }
+        });
+
+        test(
           'decodeAndVerify rejects a kid that is not a key of the holder',
           () async {
             final jwt = await JwtHelper.createAndSignJwt({
@@ -440,21 +479,52 @@ void main() {
         },
       );
 
+      test('decodeAndVerify rejects no kid when the holder has two keys, '
+          'even of different types', () async {
+        for (final signer in [firstSigner, secondSigner]) {
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': holderDid,
+          }, _NoKidSigner(DidSignerAdapter(signer)));
+
+          expect(_header(jwt).containsKey('kid'), isFalse);
+          expect(
+            () => JwtHelper.decodeAndVerify(
+              serializedJwt: jwt,
+              holderDidDocument: twoKeyDocument,
+            ),
+            throwsA(_ssiError(SsiExceptionType.verificationMethodNotFound)),
+            reason: signer.keyId,
+          );
+        }
+      });
+
       test(
-        'decodeAndVerify accepts no kid when one key fits the alg',
+        'decodeAndVerify accepts no kid when one key is listed under two ids',
         () async {
+          // As a did:peer document lists one key for authentication and
+          // again for assertionMethod.
+          final jwk = twoKeyDocument.verificationMethod.first.asJwk().toJson();
+          final oneKeyDocument = DidDocument.fromJson({
+            '@context': ['https://www.w3.org/ns/did/v1'],
+            'id': holderDid,
+            'verificationMethod': [
+              _method(holderDid, '#key-1', jwk),
+              _method(holderDid, '#key-5', jwk),
+            ],
+            'authentication': ['#key-1'],
+            'assertionMethod': ['#key-5'],
+          });
           final jwt = await JwtHelper.createAndSignJwt({
             'sub': holderDid,
           }, _NoKidSigner(DidSignerAdapter(firstSigner)));
 
-          expect(_header(jwt).containsKey('kid'), isFalse);
-
-          final decoded = JwtHelper.decodeAndVerify(
-            serializedJwt: jwt,
-            holderDidDocument: twoKeyDocument,
+          expect(
+            JwtHelper.decodeAndVerify(
+              serializedJwt: jwt,
+              holderDidDocument: oneKeyDocument,
+            ).isVerified,
+            isTrue,
           );
-
-          expect(decoded.isVerified, isTrue);
         },
       );
 
@@ -570,6 +640,33 @@ void main() {
               holderDidDocument: document,
             ),
             throwsA(_ssiError(SsiExceptionType.verificationMethodNotFound)),
+          );
+        },
+      );
+
+      test(
+        'decodeAndVerify checks no kid against the holder key only',
+        () async {
+          final holderJwt = await JwtHelper.createAndSignJwt({
+            'sub': holderDid,
+          }, _NoKidSigner(DidSignerAdapter(holderSigner)));
+          final agreementJwt = await JwtHelper.createAndSignJwt({
+            'sub': holderDid,
+          }, _NoKidSigner(DidSignerAdapter(keyAgreementSigner)));
+
+          expect(
+            JwtHelper.decodeAndVerify(
+              serializedJwt: holderJwt,
+              holderDidDocument: document,
+            ).isVerified,
+            isTrue,
+          );
+          expect(
+            () => JwtHelper.decodeAndVerify(
+              serializedJwt: agreementJwt,
+              holderDidDocument: document,
+            ),
+            throwsA(_ssiError(SsiExceptionType.failedIntegrityVerification)),
           );
         },
       );

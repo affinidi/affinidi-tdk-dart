@@ -37,13 +37,15 @@ class JwtHelper {
   ///
   /// The key is the verification method listed under `authentication` or
   /// `assertionMethod` in [holderDidDocument] whose id is the JWT header
-  /// `kid`. A JWT without a `kid` needs exactly one such key of the type its
-  /// `alg` names. The header `alg` must match the type of the key.
+  /// `kid`. A JWT without a `kid` is accepted only when every method listed
+  /// there carries the same key, so the header never chooses between keys.
+  /// The header `alg` must match the type of the key.
   ///
   /// Returns the decoded JWT only when its signature verifies. Throws an
-  /// [SsiException] when no key matches, when `alg` does not match the key,
-  /// or when the signature does not verify. A JWT or a holder key that
-  /// cannot be parsed throws too.
+  /// [SsiException] when no key matches, when a JWT without a `kid` meets
+  /// a holder with more than one key, when `alg` does not match the key, or
+  /// when the signature does not verify. A JWT or a holder key that cannot
+  /// be parsed throws too.
   static SdJwt decodeAndVerify({
     required String serializedJwt,
     required DidDocument holderDidDocument,
@@ -132,6 +134,7 @@ class JwtHelper {
         _absoluteId(did, method.id): method,
     };
 
+    final _HolderKeyVerifier verifier;
     if (kid != null) {
       final method = methods[_absoluteId(did, kid)];
       if (method == null) {
@@ -140,37 +143,33 @@ class JwtHelper {
           SsiExceptionType.verificationMethodNotFound,
         );
       }
-
-      final verifier = _HolderKeyVerifier.forMethod(method);
-      if (!verifier.isAllowedAlgorithm(alg)) {
+      verifier = _HolderKeyVerifier.forMethod(method);
+    } else {
+      // Without a kid, nothing in the header may choose the key, so the
+      // holder must have exactly one. A did:peer document can list one key
+      // under several ids, so count keys, not ids. A key that cannot be read
+      // throws here rather than being left out of the count.
+      final keys = <String, _HolderKeyVerifier>{};
+      for (final method in methods.values) {
+        final key = _HolderKeyVerifier.forMethod(method);
+        keys[key.publicKey] = key;
+      }
+      if (keys.length != 1) {
         throw _verificationError(
-          'The JWT alg does not match the holder key',
-          SsiExceptionType.unsupportedSignatureScheme,
+          'The JWT has no kid, and the holder does not have exactly one key',
+          SsiExceptionType.verificationMethodNotFound,
         );
       }
-      return verifier;
+      verifier = keys.values.single;
     }
 
-    final candidates = <_HolderKeyVerifier>[];
-    for (final method in methods.values) {
-      final _HolderKeyVerifier verifier;
-      try {
-        verifier = _HolderKeyVerifier.forMethod(method);
-      } on SsiException {
-        continue;
-      }
-      if (verifier.isAllowedAlgorithm(alg)) {
-        candidates.add(verifier);
-      }
-    }
-
-    if (candidates.length != 1) {
+    if (!verifier.isAllowedAlgorithm(alg)) {
       throw _verificationError(
-        'The JWT has no kid, and the holder does not have exactly one key for its alg',
-        SsiExceptionType.verificationMethodNotFound,
+        'The JWT alg does not match the holder key',
+        SsiExceptionType.unsupportedSignatureScheme,
       );
     }
-    return candidates.single;
+    return verifier;
   }
 
   static String _absoluteId(String did, String id) =>
@@ -180,7 +179,7 @@ class JwtHelper {
 /// Verifies signatures with one holder key, using only the algorithm that
 /// the key's type implies.
 class _HolderKeyVerifier implements Verifier {
-  _HolderKeyVerifier._(this._verifier, this._algorithmNames);
+  _HolderKeyVerifier._(this._verifier, this._algorithmNames, this.publicKey);
 
   factory _HolderKeyVerifier.forMethod(VerificationMethod method) {
     final Map<String, String> jwk;
@@ -219,11 +218,15 @@ class _HolderKeyVerifier implements Verifier {
     return _HolderKeyVerifier._(
       SDKeyVerifier(SdPublicKey(jwk, algorithm)),
       algorithmNames,
+      [jwk['kty'], jwk['crv'], jwk['x'], jwk['y'] ?? ''].join(' '),
     );
   }
 
   final SDKeyVerifier _verifier;
   final Set<String> _algorithmNames;
+
+  /// The public key, the same for two methods that carry the same key.
+  final String publicKey;
 
   @override
   bool isAllowedAlgorithm(String algorithm) =>
