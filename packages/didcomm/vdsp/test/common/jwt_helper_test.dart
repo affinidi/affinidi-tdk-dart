@@ -16,30 +16,36 @@ void main() {
         'keyType': KeyType.p256,
         'signatureScheme': SignatureScheme.ecdsa_p256_sha256,
         'expectedAlg': 'ES256',
+        'allowedAlgs': {'ES256'},
       },
       {
         'name': 'P-384',
         'keyType': KeyType.p384,
         'signatureScheme': SignatureScheme.ecdsa_p384_sha384,
         'expectedAlg': 'ES384',
+        'allowedAlgs': {'ES384'},
       },
       {
         'name': 'Ed25519',
         'keyType': KeyType.ed25519,
         'signatureScheme': SignatureScheme.ed25519,
         'expectedAlg': 'Ed25519',
+        // ssi writes Ed25519; RFC 8037 names it EdDSA.
+        'allowedAlgs': {'Ed25519', 'EdDSA'},
       },
       {
         'name': 'P-521',
         'keyType': KeyType.p521,
         'signatureScheme': SignatureScheme.ecdsa_p521_sha512,
         'expectedAlg': 'ES512',
+        'allowedAlgs': {'ES512'},
       },
       {
         'name': 'secp256k1',
         'keyType': KeyType.secp256k1,
         'signatureScheme': SignatureScheme.ecdsa_secp256k1_sha256,
         'expectedAlg': 'ES256K',
+        'allowedAlgs': {'ES256K'},
       },
     ];
 
@@ -215,25 +221,64 @@ void main() {
           );
         });
 
-        test(
-          'decodeAndVerify rejects an alg that does not match the key',
-          () async {
-            final jwt = await JwtHelper.createAndSignJwt({
-              'sub': 'did:example:123',
-            }, signerAdapter);
-            final header = _header(jwt);
-            header['alg'] = header['alg'] == 'ES256' ? 'ES384' : 'ES256';
-            final holderDocument = await didManager.getDidDocument();
+        test('decodeAndVerify rejects every alg that does not match the key, '
+            'none and HS256 included', () async {
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': 'did:example:123',
+          }, signerAdapter);
+          final holderDocument = await didManager.getDidDocument();
+          final allowed = testCase['allowedAlgs'] as Set<String>;
 
+          // The signature is the holder's own, so only the alg check can
+          // refuse these.
+          for (final alg in _jwtAlgs.difference(allowed)) {
+            final header = _header(jwt)..['alg'] = alg;
             expect(
               () => JwtHelper.decodeAndVerify(
                 serializedJwt: _withHeader(jwt, header),
                 holderDidDocument: holderDocument,
               ),
               throwsA(_ssiError(SsiExceptionType.unsupportedSignatureScheme)),
+              reason: alg,
             );
-          },
-        );
+          }
+        });
+
+        test('decodeAndVerify accepts each alg name of the key type', () async {
+          final holderDocument = await didManager.getDidDocument();
+
+          for (final alg in testCase['allowedAlgs'] as Set<String>) {
+            final jwt = await JwtHelper.createAndSignJwt({
+              'sub': 'did:example:123',
+            }, _HeaderOverrideSigner(signerAdapter, alg: alg));
+
+            expect(_header(jwt)['alg'], equals(alg));
+            expect(
+              JwtHelper.decodeAndVerify(
+                serializedJwt: jwt,
+                holderDidDocument: holderDocument,
+              ).isVerified,
+              isTrue,
+              reason: alg,
+            );
+          }
+        });
+
+        test('decodeAndVerify accepts a kid relative to the DID', () async {
+          final fragment = signer.keyId.substring(signer.keyId.indexOf('#'));
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': 'did:example:123',
+          }, _HeaderOverrideSigner(signerAdapter, kid: fragment));
+
+          expect(_header(jwt)['kid'], equals(fragment));
+          expect(
+            JwtHelper.decodeAndVerify(
+              serializedJwt: jwt,
+              holderDidDocument: await didManager.getDidDocument(),
+            ).isVerified,
+            isTrue,
+          );
+        });
 
         test(
           'decodeAndVerify rejects a kid that is not a key of the holder',
@@ -430,8 +475,188 @@ void main() {
         },
       );
     });
+
+    group('with keys for other purposes', () {
+      const holderDid = 'did:example:holder';
+      late DidDocument document;
+      late DidSigner holderSigner;
+      late DidSigner keyAgreementSigner;
+      late DidSigner capabilityInvocationSigner;
+
+      setUp(() async {
+        final wallet = PersistentWallet(InMemoryKeyStore());
+        final holderKey = await wallet.generateKey(keyType: KeyType.p256);
+        final agreementKey = await wallet.generateKey(keyType: KeyType.p256);
+        final invocationKey = await wallet.generateKey(keyType: KeyType.p256);
+
+        // One holder key, plus a P-256 key listed only under keyAgreement and
+        // one listed only under capabilityInvocation.
+        document = DidDocument.fromJson({
+          '@context': ['https://www.w3.org/ns/did/v1'],
+          'id': holderDid,
+          'verificationMethod': [
+            _method(holderDid, '#key-1', await _jwkOf(wallet, holderKey.id)),
+            _method(
+              holderDid,
+              '#key-agreement',
+              await _jwkOf(wallet, agreementKey.id),
+            ),
+            _method(
+              holderDid,
+              '#key-invocation',
+              await _jwkOf(wallet, invocationKey.id),
+            ),
+          ],
+          'authentication': ['#key-1'],
+          'assertionMethod': ['#key-1'],
+          'keyAgreement': ['#key-agreement'],
+          'capabilityInvocation': ['#key-invocation'],
+        });
+
+        Future<DidSigner> signerFor(String keyId, String fragment) async =>
+            DidSigner(
+              did: holderDid,
+              didKeyId: '$holderDid$fragment',
+              keyPair: await wallet.getKeyPair(keyId),
+              signatureScheme: SignatureScheme.ecdsa_p256_sha256,
+            );
+
+        holderSigner = await signerFor(holderKey.id, '#key-1');
+        keyAgreementSigner = await signerFor(agreementKey.id, '#key-agreement');
+        capabilityInvocationSigner = await signerFor(
+          invocationKey.id,
+          '#key-invocation',
+        );
+      });
+
+      test('decodeAndVerify accepts the holder key', () async {
+        final jwt = await JwtHelper.createAndSignJwt({
+          'sub': holderDid,
+        }, DidSignerAdapter(holderSigner));
+
+        expect(
+          JwtHelper.decodeAndVerify(
+            serializedJwt: jwt,
+            holderDidDocument: document,
+          ).isVerified,
+          isTrue,
+        );
+      });
+
+      test('decodeAndVerify rejects a kid naming a keyAgreement key', () async {
+        final jwt = await JwtHelper.createAndSignJwt({
+          'sub': holderDid,
+        }, DidSignerAdapter(keyAgreementSigner));
+
+        expect(
+          () => JwtHelper.decodeAndVerify(
+            serializedJwt: jwt,
+            holderDidDocument: document,
+          ),
+          throwsA(_ssiError(SsiExceptionType.verificationMethodNotFound)),
+        );
+      });
+
+      test(
+        'decodeAndVerify rejects a kid naming a capabilityInvocation key',
+        () async {
+          final jwt = await JwtHelper.createAndSignJwt({
+            'sub': holderDid,
+          }, DidSignerAdapter(capabilityInvocationSigner));
+
+          expect(
+            () => JwtHelper.decodeAndVerify(
+              serializedJwt: jwt,
+              holderDidDocument: document,
+            ),
+            throwsA(_ssiError(SsiExceptionType.verificationMethodNotFound)),
+          );
+        },
+      );
+
+      test('decodeAndVerify rejects a kid that names no key', () async {
+        final jwt = await JwtHelper.createAndSignJwt(
+          {'sub': holderDid},
+          _HeaderOverrideSigner(
+            DidSignerAdapter(holderSigner),
+            kid: '$holderDid#key-9',
+          ),
+        );
+
+        expect(
+          () => JwtHelper.decodeAndVerify(
+            serializedJwt: jwt,
+            holderDidDocument: document,
+          ),
+          throwsA(_ssiError(SsiExceptionType.verificationMethodNotFound)),
+        );
+      });
+
+      test('decodeAndVerify rejects a header without alg', () async {
+        final jwt = await JwtHelper.createAndSignJwt({
+          'sub': holderDid,
+        }, DidSignerAdapter(holderSigner));
+        final header = _header(jwt)..remove('alg');
+
+        expect(
+          () => JwtHelper.decodeAndVerify(
+            serializedJwt: _withHeader(jwt, header),
+            holderDidDocument: document,
+          ),
+          throwsA(_ssiError(SsiExceptionType.unsupportedSignatureScheme)),
+        );
+      });
+
+      test('decodeAndVerify rejects a kid that is not a string', () async {
+        final jwt = await JwtHelper.createAndSignJwt({
+          'sub': holderDid,
+        }, DidSignerAdapter(holderSigner));
+        final header = _header(jwt)..['kid'] = 1;
+
+        expect(
+          () => JwtHelper.decodeAndVerify(
+            serializedJwt: _withHeader(jwt, header),
+            holderDidDocument: document,
+          ),
+          throwsA(_ssiError(SsiExceptionType.verificationMethodNotFound)),
+        );
+      });
+    });
   });
 }
+
+/// Every alg a JWT header might carry, matching or not.
+const _jwtAlgs = {
+  'ES256',
+  'ES384',
+  'ES512',
+  'ES256K',
+  'EdDSA',
+  'Ed25519',
+  'none',
+  'HS256',
+  'RS256',
+  'PS256',
+};
+
+Future<Map<String, dynamic>> _jwkOf(Wallet wallet, String keyId) async {
+  final publicKey = await wallet.getPublicKey(keyId);
+  final document = DidKey.generateDocument(publicKey);
+  return Map<String, dynamic>.from(
+    document.verificationMethod.first.asJwk().toJson(),
+  );
+}
+
+Map<String, dynamic> _method(
+  String controller,
+  String id,
+  Map<String, dynamic> jwk,
+) => {
+  'id': id,
+  'type': 'JsonWebKey2020',
+  'controller': controller,
+  'publicKeyJwk': jwk,
+};
 
 Matcher _ssiError(SsiExceptionType type) =>
     isA<SsiException>().having((e) => e.code, 'code', type.code);
@@ -461,6 +686,27 @@ class _NoKidSigner implements Signer {
 
   @override
   String? get keyId => null;
+
+  @override
+  Future<Uint8List> sign(Uint8List input) => _inner.sign(input);
+}
+
+/// Signs like the wrapped signer, but writes the given alg or kid into the
+/// JWT header.
+class _HeaderOverrideSigner implements Signer {
+  _HeaderOverrideSigner(this._inner, {String? alg, String? kid})
+    : _alg = alg,
+      _kid = kid;
+
+  final Signer _inner;
+  final String? _alg;
+  final String? _kid;
+
+  @override
+  String get algIanaName => _alg ?? _inner.algIanaName;
+
+  @override
+  String? get keyId => _kid ?? _inner.keyId;
 
   @override
   Future<Uint8List> sign(Uint8List input) => _inner.sign(input);
