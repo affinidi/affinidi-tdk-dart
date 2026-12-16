@@ -320,7 +320,7 @@ https://affinidi.com/didcomm/protocols/vdip/1.0/switch-context
 
 **Message Fields:**
 
-- **`base_issuer_url` REQUIRED:** A URL to which Issuer request the Holder to switch or navigate to continue the issuance process.
+- **`base_issuer_url` REQUIRED:** A URL to which Issuer request the Holder to switch or navigate to continue the issuance process. It **MUST** be an `https` URL, or an `http` URL on a loopback host (`localhost`, `127.0.0.1` or `::1`) for local development, with a host and no user info, query, fragment, backslash or whitespace. Holders built on the Affinidi TDK refuse any other URL.
 
 - **`nonce` REQUIRED** a UUID value used only once per switch-context request. The Issuer **MUST** validate the nonce value to prevent reuse of the message.
 

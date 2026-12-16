@@ -169,22 +169,49 @@ Future<void> main() async {
     onSwitchContext: (message) async {
       prettyPrint('Holder: Received Switch Context Message', object: message);
 
-      final verificationUrl = await vdipHolder.buildBrowserContextUrl(
-        switchContextMessage: message,
-      );
+      // The issuer chooses base_issuer_url, and the holder refuses one that
+      // is not https or loopback http. Handle that here: this example
+      // passes no onError, so an error escaping the callback would end the
+      // process.
+      final String verificationUrl;
+      try {
+        verificationUrl = await vdipHolder.buildBrowserContextUrl(
+          switchContextMessage: message,
+        );
+      } catch (error) {
+        print('Holder: Refused the switch context: $error\n');
+        return;
+      }
 
+      // The URL carries the holder token, so print it without the token.
+      final redactedUrl = Uri.parse(
+        verificationUrl,
+      ).replace(queryParameters: {'token': 'REDACTED'}).toString();
       prettyPrint(
         'Holder: Browser context URL built',
-        object: {'url': verificationUrl},
+        object: {'url': redactedUrl},
       );
 
       print('\n${'=' * 80}');
       print('BROWSER OPEN');
-      print('   $verificationUrl');
+      print('   $redactedUrl');
       print('=' * 80 + '\n');
 
-      /// Opens verification URL in the browser
-      await Process.run('open', [verificationUrl.toString()]);
+      /// Opens verification URL in the browser. buildBrowserContextUrl
+      /// returns only https or loopback http URLs.
+      var opened = false;
+      try {
+        opened = (await Process.run('open', [verificationUrl])).exitCode == 0;
+      } on ProcessException {
+        opened = false;
+      }
+      if (!opened) {
+        print(
+          'Holder: Could not open a browser. Open this URL by hand; it '
+          'carries the holder token, valid for 15 minutes:\n'
+          '   $verificationUrl\n',
+        );
+      }
 
       print(
         'Holder: Sending credential request with nonce from context switch\n',
@@ -301,8 +328,14 @@ Future<HttpServer> startIssuerServer({
   final server = await HttpServer.bind('localhost', 8080);
 
   server.listen((HttpRequest request) async {
-    // Enable CORS for browser requests
-    request.response.headers.add('Access-Control-Allow-Origin', '*');
+    // Enable CORS for the verification page, the only browser caller. This
+    // only limits which pages can read responses. It does not stop another
+    // site from sending a form POST to /verification-callback, which is a
+    // simple request; the token check in that handler is what protects it.
+    request.response.headers.add(
+      'Access-Control-Allow-Origin',
+      'http://localhost:8081',
+    );
     request.response.headers.add(
       'Access-Control-Allow-Methods',
       'GET, POST, OPTIONS',
@@ -489,8 +522,6 @@ Future<HttpServer> startVerificationServer() async {
       print('Verification Server: Serving verification page\n');
       print('=' * 80);
       print('BROWSER VERIFICATION PAGE');
-      print('   Please open: http://localhost:8081/verify?token=$token');
-      print('   Or run: open "http://localhost:8081/verify?token=$token"');
       print('   Waiting for user to click Approve or Deny button...');
       print('=' * 80 + '\n');
 
@@ -529,6 +560,10 @@ Future<String> _getVerificationHtml(String token) async {
   final htmlFile = File('example/verification_page.html');
   final htmlTemplate = await htmlFile.readAsString();
 
-  // Replace placeholders with actual values
-  return htmlTemplate.replaceAll('{{NONCE}}', nonce);
+  // Replace placeholders with actual values. The nonce comes from a token
+  // nobody has verified yet, so escape it.
+  return htmlTemplate.replaceAll(
+    '{{NONCE}}',
+    const HtmlEscape().convert(nonce),
+  );
 }

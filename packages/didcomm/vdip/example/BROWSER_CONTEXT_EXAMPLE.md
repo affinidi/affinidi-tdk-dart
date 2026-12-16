@@ -164,10 +164,12 @@ dart run example/browser_context_with_servers_example.dart
 
    ================================================================================
    BROWSER OPEN
-      In a real app, this URL would open in a browser:
-      http://localhost:8080/vdip/issuance?token=eyJ...
+      http://localhost:8080/vdip/issuance?token=REDACTED
    ================================================================================
    ```
+
+   The holder prints the URL without its token. If no browser can be opened,
+   it prints the full URL once so you can open it by hand.
 
 4. **Verification Page**:
 
@@ -176,8 +178,7 @@ dart run example/browser_context_with_servers_example.dart
 
    ================================================================================
    BROWSER VERIFICATION PAGE
-      Please open: http://localhost:8081/verify?token=eyJ...
-      Or run: open "http://localhost:8081/verify?token=eyJ..."
+      Waiting for user to click Approve or Deny button...
    ================================================================================
    ```
 
@@ -252,6 +253,13 @@ final verificationUrl = await vdipHolder.buildBrowserContextUrl(
 );
 // Returns: http://localhost:8080/vdip/issuance?token=eyJ...
 ```
+
+`base_issuer_url` must be an https URL, or http on `localhost`, `127.0.0.1`
+or `::1`, with no user info, query, fragment, backslash or whitespace.
+`sendSwitchContext` throws an `ArgumentError` for any other URL, and
+`buildBrowserContextUrl` throws a `StateError`, so handle it in
+`onSwitchContext`. On an Android emulator, use https, or `adb reverse` and
+`http://localhost`, rather than `http://10.0.2.2`.
 
 ### 4. Verification Flow
 
