@@ -118,6 +118,7 @@ void main() {
 
             expect(result.isValid, isFalse);
             expect(result.isSignatureValid, isFalse);
+            expect(result.error, contains(_integrityFailure));
           },
         );
 
@@ -140,6 +141,7 @@ void main() {
 
             expect(result.isValid, isFalse);
             expect(result.isSignatureValid, isFalse);
+            expect(result.error, contains(_integrityFailure));
           },
         );
 
@@ -199,12 +201,18 @@ void main() {
             expect(result, isNotNull);
             expect(result!.isValid, isFalse);
             expect(result.isSignatureValid, isFalse);
+            expect(result.error, contains(_integrityFailure));
           },
         );
       });
     }
   }
 }
+
+/// The reason a forged token fails. The issuer reports every error as an
+/// invalid signature, so a test that checks only the flags would also pass
+/// when the DID does not resolve or the kid names no key.
+final _integrityFailure = SsiExceptionType.failedIntegrityVerification.code;
 
 Map<String, dynamic> _header(String jwt) =>
     jsonDecode(
