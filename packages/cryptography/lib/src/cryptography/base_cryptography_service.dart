@@ -371,6 +371,10 @@ class BaseCryptographyService implements CryptographyServiceInterface {
     return ECPublicKey.raw(pcKey);
   }
 
+  static const _minRsaModulusBits = 2048;
+  static const _maxRsaModulusBits = 16384;
+  static final _minRsaExponent = BigInt.from(65537);
+
   pc.RSAPublicKey _getRsaPublicKeyFromJwk(Map<String, dynamic> jwk) {
     const alg = 'RSAES_OAEP_SHA_256';
 
@@ -386,6 +390,31 @@ class BaseCryptographyService implements CryptographyServiceInterface {
       hex.encode(_base64UrlDecode(jwk['e']! as String)),
       radix: 16,
     );
+
+    // The key comes from the server. A short modulus would wrap the data
+    // under a key that can be factored, so anything below 2048 bits is
+    // refused. An even modulus is not an RSA modulus, and a very long one
+    // would make every wrap slow.
+    if (n.isEven ||
+        n.bitLength < _minRsaModulusBits ||
+        n.bitLength > _maxRsaModulusBits) {
+      throw ArgumentError.value(
+        n.bitLength,
+        'jwk.n',
+        'RSA modulus must be odd and from $_minRsaModulusBits to '
+            '$_maxRsaModulusBits bits',
+      );
+    }
+
+    // NIST SP 800-56B: an odd exponent from 65537 up to 2^256. An exponent
+    // of 1 would leave the data unencrypted.
+    if (e.isEven || e < _minRsaExponent || e.bitLength > 256) {
+      throw ArgumentError.value(
+        e.toString(),
+        'jwk.e',
+        'RSA exponent must be odd and from 65537 up to 2^256',
+      );
+    }
 
     return pc.RSAPublicKey(n, e);
   }

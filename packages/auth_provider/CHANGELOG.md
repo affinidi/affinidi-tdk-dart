@@ -1,3 +1,7 @@
+## 2.0.4
+
+ - **FIX**: refuse non-web browser-context URLs and stop examples leaking tokens (#321).
+
 ## 2.0.3
 
  - Update a dependency to the latest release.

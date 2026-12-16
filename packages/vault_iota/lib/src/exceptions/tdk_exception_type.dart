@@ -88,6 +88,11 @@ enum TdkExceptionType {
   /// Indicates a JWT replay attempt within the token's expiry window.
   replayDetected('replay_detected'),
 
+  /// Thrown when the nonce replay store cannot record a fresh request nonce
+  /// because it already holds as many unexpired nonces as it allows. The
+  /// request is refused, but it is not a replay.
+  replayCacheFull('replay_cache_full'),
+
   /// Thrown when a consent-history backup section is missing or malformed.
   invalidBackupFormat('invalid_backup_format');
 

@@ -1,3 +1,26 @@
+## 2.0.8
+
+ - **FIX**: refuse non-web browser-context URLs and stop examples leaking tokens (#321).
+
+- `VdipHolder.buildBrowserContextUrl` and `VdipIssuer.sendSwitchContext`
+    accept a `base_issuer_url` only when it is https, or http on localhost,
+    with no user info, query, fragment, backslash or whitespace. The holder
+    throws a `StateError` and the issuer an `ArgumentError` otherwise. An
+    issuer on `http://10.0.2.2` or another plain-http host must move to
+    https, or to `adb reverse` and `http://localhost`.
+
+## 2.0.7
+
+ - **FIX**: keep DIDComm listeners alive when a message cannot be handled (#320).
+
+- `VdipIssuer` and `VdipHolder` keep listening when a message cannot be
+    handled. Errors in a message, and errors thrown by a callback before or
+    after an `await`, go to `onError`. Without `onError`, such a message is
+    dropped and logged with `dart:developer`, and a callback error is
+    reported to the zone as uncaught. Callbacks may return a `Future`, which
+    is awaited. A request that names a holder but carries no assertion now
+    reaches `onRequestToIssueCredential` as an invalid assertion.
+
 ## 2.0.6
 
  - **FIX**: require ssi 3.9.7 so JWT credentials with a forged issuer are rejected (#315).

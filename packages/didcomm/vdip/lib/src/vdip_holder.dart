@@ -5,6 +5,8 @@ import 'package:ssi/ssi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../affinidi_tdk_vdip.dart';
+import 'base_issuer_url.dart';
+import 'handler_error.dart';
 
 /// Implements the VDIP protocol for a holder, supporting feature discovery and credential issuance flows.
 class VdipHolder {
@@ -132,42 +134,54 @@ class VdipHolder {
   ///
   /// Handlers are invoked based on message type. Returns the active
   /// [StreamSubscription] which can be cancelled to stop listening.
+  ///
+  /// Callbacks may be `async`; each one is awaited. An error while handling
+  /// a message, whether in the message itself or thrown by a callback before
+  /// or after an `await`, goes to [onError], which may take the error alone or
+  /// the error and its stack trace. The listener keeps running. Without
+  /// [onError], a message that cannot be handled is dropped and logged with
+  /// `dart:developer`, and an error thrown by a callback is reported to the
+  /// current zone as uncaught. [cancelOnError] applies to errors from the
+  /// mediator connection only: an error handling one message never cancels
+  /// the subscription.
   StreamSubscription listenForIncomingMessages({
-    void Function(QueryMessage)? onFeatureQuery,
-    void Function(DiscloseMessage)? onDiscloseMessage,
-    required void Function(PlainTextMessage) onCredentialsIssuanceResponse,
-    void Function(VdipSwitchContextMessage)? onSwitchContext,
-    void Function(ProblemReportMessage)? onProblemReport,
+    FutureOr<void> Function(QueryMessage)? onFeatureQuery,
+    FutureOr<void> Function(DiscloseMessage)? onDiscloseMessage,
+    required FutureOr<void> Function(PlainTextMessage)
+    onCredentialsIssuanceResponse,
+    FutureOr<void> Function(VdipSwitchContextMessage)? onSwitchContext,
+    FutureOr<void> Function(ProblemReportMessage)? onProblemReport,
     Function? onError,
     void Function({int? closeCode, String? closeReason})? onDone,
     bool? cancelOnError,
   }) {
     return mediatorClient.listenForIncomingMessages(
       (message) async {
-        final unpacked = await DidcommMessage.unpackToPlainTextMessage(
-          message: message,
-          recipientDidManager: didManager,
-          expectedMessageWrappingTypes: [
-            MessageWrappingType.authcryptPlaintext,
-            MessageWrappingType.authcryptSignPlaintext,
-            MessageWrappingType.anoncryptSignPlaintext,
-            MessageWrappingType.anoncryptAuthcryptPlaintext,
-          ],
-        );
+        try {
+          final unpacked = await DidcommMessage.unpackToPlainTextMessage(
+            message: message,
+            recipientDidManager: didManager,
+            expectedMessageWrappingTypes: [
+              MessageWrappingType.authcryptPlaintext,
+              MessageWrappingType.authcryptSignPlaintext,
+              MessageWrappingType.anoncryptSignPlaintext,
+              MessageWrappingType.anoncryptAuthcryptPlaintext,
+            ],
+          );
 
-        final plainTextJson = unpacked.toJson();
+          final plainTextJson = unpacked.toJson();
 
-        if (onFeatureQuery != null &&
-            unpacked.type == QueryMessage.messageType) {
-          onFeatureQuery(QueryMessage.fromJson(plainTextJson));
+          if (onFeatureQuery != null &&
+              unpacked.type == QueryMessage.messageType) {
+            final query = QueryMessage.fromJson(plainTextJson);
+            await runCallback(() => onFeatureQuery(query));
 
-          return;
-        }
+            return;
+          }
 
-        if (onSwitchContext != null &&
-            unpacked.type == VdipSwitchContextMessage.messageType) {
-          onSwitchContext(
-            VdipSwitchContextMessage(
+          if (onSwitchContext != null &&
+              unpacked.type == VdipSwitchContextMessage.messageType) {
+            final switchContext = VdipSwitchContextMessage(
               id: unpacked.id,
               to: unpacked.to,
               createdTime: unpacked.createdTime,
@@ -175,15 +189,14 @@ class VdipHolder {
               body: unpacked.body,
               threadId: unpacked.threadId,
               attachments: unpacked.attachments,
-            ),
-          );
+            );
+            await runCallback(() => onSwitchContext(switchContext));
 
-          return;
-        }
+            return;
+          }
 
-        if (unpacked.type == VdipIssuedCredentialMessage.messageType) {
-          onCredentialsIssuanceResponse(
-            VdipIssuedCredentialMessage(
+          if (unpacked.type == VdipIssuedCredentialMessage.messageType) {
+            final issued = VdipIssuedCredentialMessage(
               id: unpacked.id,
               body: unpacked.body,
               from: unpacked.from,
@@ -192,24 +205,29 @@ class VdipHolder {
               expiresTime: unpacked.expiresTime,
               threadId: unpacked.threadId,
               attachments: unpacked.attachments,
-            ),
-          );
+            );
+            await runCallback(() => onCredentialsIssuanceResponse(issued));
 
-          return;
-        }
+            return;
+          }
 
-        if (onDiscloseMessage != null &&
-            unpacked.type == DiscloseMessage.messageType) {
-          onDiscloseMessage(DiscloseMessage.fromJson(plainTextJson));
+          if (onDiscloseMessage != null &&
+              unpacked.type == DiscloseMessage.messageType) {
+            final disclose = DiscloseMessage.fromJson(plainTextJson);
+            await runCallback(() => onDiscloseMessage(disclose));
 
-          return;
-        }
+            return;
+          }
 
-        if (onProblemReport != null &&
-            unpacked.type == ProblemReportMessage.messageType) {
-          onProblemReport(ProblemReportMessage.fromJson(plainTextJson));
+          if (onProblemReport != null &&
+              unpacked.type == ProblemReportMessage.messageType) {
+            final problemReport = ProblemReportMessage.fromJson(plainTextJson);
+            await runCallback(() => onProblemReport(problemReport));
 
-          return;
+            return;
+          }
+        } catch (error, stackTrace) {
+          reportHandlerError(onError, error, stackTrace);
         }
       },
       onError: onError,
@@ -219,6 +237,14 @@ class VdipHolder {
   }
 
   /// Builds the browser context URL for the given [switchContextMessage].
+  ///
+  /// The URL is built from the parsed `base_issuer_url`, so the address the
+  /// app opens is the one that was checked.
+  ///
+  /// Throws a [StateError] if the message has no thread id, or if
+  /// `base_issuer_url` is not an https URL, or http on localhost, or has user
+  /// info, a query, a fragment, a backslash or whitespace. The issuer chooses
+  /// that URL, so handle the error, for example by refusing the switch.
   Future<String> buildBrowserContextUrl({
     required VdipSwitchContextMessage switchContextMessage,
     Duration tokenExpiration = const Duration(minutes: 15),
@@ -230,13 +256,26 @@ class VdipHolder {
     }
 
     final body = switchContextMessage.switchContext;
+    final baseUri = parseBaseIssuerUrl(body.baseIssuerUrl);
+    if (baseUri == null) {
+      // The value comes from the issuer, so the message does not repeat it.
+      throw StateError(
+        'Switch context base_issuer_url must be $baseIssuerUrlRule.',
+      );
+    }
+
     final requestJwt = await _buildRequestJwt(
       nonce: body.nonce,
       threadId: threadId,
       tokenExpiration: tokenExpiration,
     );
 
-    return '${body.baseIssuerUrl}/vdip/issuance?token=$requestJwt';
+    return baseUri
+        .replace(
+          path: '${baseUri.path}/vdip/issuance',
+          queryParameters: {'token': requestJwt},
+        )
+        .toString();
   }
 
   Future<String> _buildRequestJwt({
