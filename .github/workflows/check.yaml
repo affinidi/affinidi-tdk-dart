@@ -3,5 +3,7 @@ on:
   pull_request:
 jobs:
   dart-pipeline:
-    uses: affinidi/pipeline-dart/.github/workflows/check.yaml@main
+    uses: affinidi/pipeline-dart/.github/workflows/check.yaml@09fa35547ead0582193a159eef0ef6d7cab6764c # main on 12 Dec 2026
+    # Inherited because the called workflow passes them on to its security scanner, which reads SNYK_SCANNER_TOKEN,
+    # SNYK_SCANNER_REGION and SNYK_GLOBAL_POLICY, and declares no secrets.
     secrets: inherit

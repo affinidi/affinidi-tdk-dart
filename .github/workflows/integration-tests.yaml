@@ -5,7 +5,8 @@ on:
 
 jobs:
   dart-pipeline:
-    uses: affinidi/pipeline-dart/.github/workflows/integration-tests.yaml@main
+    uses: affinidi/pipeline-dart/.github/workflows/integration-tests.yaml@09fa35547ead0582193a159eef0ef6d7cab6764c # main on 12 Dec 2026
+    # Inherited because the called workflow reads TESTING_ENV_FILE_CONTENT and declares no secrets.
     secrets: inherit
     with:
       flutter-version: "3.32.4"
