@@ -1,3 +1,7 @@
+## 1.1.0
+
+ - **FEAT**: report failed access grants, bound request lifetime and the nonce cache, refuse short RSA keys (#319).
+
 - The default `NonceReplayCache` holds at most 10,000 unexpired nonces.
     When it is full, a fresh request is refused with the new code
     `replay_cache_full`; `replay_detected` still means a replay. A custom

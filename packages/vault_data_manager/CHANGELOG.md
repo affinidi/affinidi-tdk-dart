@@ -1,3 +1,7 @@
+## 4.1.0
+
+ - **FEAT**: report failed access grants, bound request lifetime and the nonce cache, refuse short RSA keys (#319).
+
 - `grantAccessVfs`, `revokeAccessVfs`, `revokeItemsAccessVfs` and
     `setItemsAccessVfs` throw a `TdkException` for any error response,
     including one that a custom `validateStatus` lets through.

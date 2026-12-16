@@ -1,3 +1,7 @@
+## 2.0.8
+
+ - **FIX**: refuse non-web browser-context URLs and stop examples leaking tokens (#321).
+
 - `VdipHolder.buildBrowserContextUrl` and `VdipIssuer.sendSwitchContext`
     accept a `base_issuer_url` only when it is https, or http on localhost,
     with no user info, query, fragment, backslash or whitespace. The holder

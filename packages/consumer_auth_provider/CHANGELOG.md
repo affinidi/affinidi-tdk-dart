@@ -1,3 +1,7 @@
+## 5.0.4
+
+ - **FIX**: refuse non-web browser-context URLs and stop examples leaking tokens (#321).
+
 ## 5.0.3
 
  - **FIX**: require ssi 3.9.7 so JWT credentials with a forged issuer are rejected (#315).
