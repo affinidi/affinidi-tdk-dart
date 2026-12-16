@@ -794,6 +794,78 @@ Future<void> main() async {
     });
   });
 
+  group('Switch context round trip with default settings', () {
+    test('the holder builds its URL from the URL the issuer sent', () async {
+      final url = Completer<String>();
+      final issuer = VdipIssuer(
+        didManager: issuerDidManager,
+        mediatorClient: mockMediator.clients[issuerDidManager]!,
+        featureDisclosures: FeatureDiscoveryHelper.vdipIssuerDisclosures,
+      );
+      final holder = VdipHolder(
+        didManager: holderDidManager,
+        mediatorClient: mockMediator.clients[holderDidManager]!,
+      );
+
+      holder.listenForIncomingMessages(
+        onCredentialsIssuanceResponse: (_) {},
+        onSwitchContext: (message) async {
+          try {
+            url.complete(
+              await holder.buildBrowserContextUrl(
+                switchContextMessage: message,
+              ),
+            );
+          } catch (error, stackTrace) {
+            url.completeError(error, stackTrace);
+          }
+        },
+        onError: url.completeError,
+      );
+
+      await mockMediator.startConnections();
+
+      await issuer.sendSwitchContext(
+        holderDid: holderDidDocument.id,
+        baseIssuerUrl: Uri.parse('https://issuer.example.com'),
+        nonce: const Uuid().v4(),
+        threadId: const Uuid().v4(),
+      );
+
+      expect(
+        await url.future.timeout(const Duration(seconds: 10)),
+        startsWith('https://issuer.example.com/vdip/issuance?token='),
+      );
+      unawaited(mockMediator.stopConnections());
+    });
+
+    test('the issuer refuses a URL the holder would refuse', () {
+      final issuer = VdipIssuer(
+        didManager: issuerDidManager,
+        mediatorClient: mockMediator.clients[issuerDidManager]!,
+        featureDisclosures: FeatureDiscoveryHelper.vdipIssuerDisclosures,
+      );
+
+      for (final url in [
+        'http://10.0.2.2:8080',
+        'http://issuer.example.com',
+        'https://issuer.example.com/?next=elsewhere',
+        'myapp://callback',
+      ]) {
+        expect(
+          () => issuer.sendSwitchContext(
+            holderDid: holderDidDocument.id,
+            baseIssuerUrl: Uri.parse(url),
+            nonce: const Uuid().v4(),
+            threadId: const Uuid().v4(),
+          ),
+          throwsArgumentError,
+          reason: url,
+        );
+      }
+    });
+  });
+
   group('validateHolderToken', () {
     late VdipIssuer vdipIssuer;
     late DidManager holderDidManager;

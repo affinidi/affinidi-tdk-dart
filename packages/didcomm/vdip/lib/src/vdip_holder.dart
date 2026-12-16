@@ -5,6 +5,7 @@ import 'package:ssi/ssi.dart';
 import 'package:uuid/uuid.dart';
 
 import '../affinidi_tdk_vdip.dart';
+import 'base_issuer_url.dart';
 import 'handler_error.dart';
 
 /// Implements the VDIP protocol for a holder, supporting feature discovery and credential issuance flows.
@@ -236,6 +237,14 @@ class VdipHolder {
   }
 
   /// Builds the browser context URL for the given [switchContextMessage].
+  ///
+  /// The URL is built from the parsed `base_issuer_url`, so the address the
+  /// app opens is the one that was checked.
+  ///
+  /// Throws a [StateError] if the message has no thread id, or if
+  /// `base_issuer_url` is not an https URL, or http on localhost, or has user
+  /// info, a query, a fragment, a backslash or whitespace. The issuer chooses
+  /// that URL, so handle the error, for example by refusing the switch.
   Future<String> buildBrowserContextUrl({
     required VdipSwitchContextMessage switchContextMessage,
     Duration tokenExpiration = const Duration(minutes: 15),
@@ -247,13 +256,26 @@ class VdipHolder {
     }
 
     final body = switchContextMessage.switchContext;
+    final baseUri = parseBaseIssuerUrl(body.baseIssuerUrl);
+    if (baseUri == null) {
+      // The value comes from the issuer, so the message does not repeat it.
+      throw StateError(
+        'Switch context base_issuer_url must be $baseIssuerUrlRule.',
+      );
+    }
+
     final requestJwt = await _buildRequestJwt(
       nonce: body.nonce,
       threadId: threadId,
       tokenExpiration: tokenExpiration,
     );
 
-    return '${body.baseIssuerUrl}/vdip/issuance?token=$requestJwt';
+    return baseUri
+        .replace(
+          path: '${baseUri.path}/vdip/issuance',
+          queryParameters: {'token': requestJwt},
+        )
+        .toString();
   }
 
   Future<String> _buildRequestJwt({

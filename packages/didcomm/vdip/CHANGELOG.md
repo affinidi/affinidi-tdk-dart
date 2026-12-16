@@ -1,3 +1,10 @@
+- `VdipHolder.buildBrowserContextUrl` and `VdipIssuer.sendSwitchContext`
+    accept a `base_issuer_url` only when it is https, or http on localhost,
+    with no user info, query, fragment, backslash or whitespace. The holder
+    throws a `StateError` and the issuer an `ArgumentError` otherwise. An
+    issuer on `http://10.0.2.2` or another plain-http host must move to
+    https, or to `adb reverse` and `http://localhost`.
+
 ## 2.0.7
 
  - **FIX**: keep DIDComm listeners alive when a message cannot be handled (#320).
