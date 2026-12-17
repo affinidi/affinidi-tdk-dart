@@ -651,7 +651,9 @@ When a Holder requests a credential with a holder-bound assertion, the Issuer pe
 
 1. **Signature Verification**:
    - Resolves the `holder_did` to obtain its DID Document
-   - Verifies the assertion JWT signature using the public key from the DID Document
+   - Verifies the assertion JWT signature with the holder key that the JWT header `kid` names, listed under `authentication` or `assertionMethod` in the DID Document
+   - Accepts a JWT without `kid` only when the holder has exactly one such key
+   - Requires the header `alg` to match the key type: `ES256` (P-256), `ES384` (P-384), `ES512` (P-521), `ES256K` (secp256k1), or `EdDSA` or `Ed25519` (Ed25519)
 
 2. **Claims Validation**:
    - Validates that `iss` matches `holder_did`

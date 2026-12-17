@@ -284,6 +284,10 @@ class VdipIssuer {
 
       final payload = decodedJwsAssertion.payload;
 
+      // decodeAndVerify throws unless the signature verifies. Read the
+      // result again so a change there cannot turn into a silent pass here.
+      final isSignatureValid = decodedJwsAssertion.isVerified == true;
+
       final assertionProposalId = payload['proposalId'];
       final assertionSubject = payload['sub'];
       final assertionIssuer = payload['iss'];
@@ -299,6 +303,7 @@ class VdipIssuer {
           assertionExpiration > DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
       final isValid =
+          isSignatureValid &&
           isIssuerValid &&
           isSubjectValid &&
           isProposalValid &&
@@ -307,7 +312,7 @@ class VdipIssuer {
 
       return AssertionValidationResult(
         isValid: isValid,
-        isSignatureValid: true,
+        isSignatureValid: isSignatureValid,
         isIssuerValid: isIssuerValid,
         isSubjectValid: isSubjectValid,
         isProposalValid: isProposalValid,
@@ -389,6 +394,10 @@ class VdipIssuer {
 
       final tokenPayload = decodedToken.payload;
 
+      // decodeAndVerify throws unless the signature verifies. Read the
+      // result again so a change there cannot turn into a silent pass here.
+      final isSignatureValid = decodedToken.isVerified == true;
+
       final tokenNonce = tokenPayload['nonce'] as String;
       final tokenThreadId = tokenPayload['threadId'] as String;
       final tokenSubject = tokenPayload['sub'] as String;
@@ -403,6 +412,7 @@ class VdipIssuer {
           tokenExpiration > DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
       final isValid =
+          isSignatureValid &&
           isIssuerValid &&
           isSubjectValid &&
           isNonceValid &&
@@ -411,7 +421,7 @@ class VdipIssuer {
 
       return TokenValidationResult(
         isValid: isValid,
-        isSignatureValid: true,
+        isSignatureValid: isSignatureValid,
         isIssuerValid: isIssuerValid,
         isSubjectValid: isSubjectValid,
         isNonceValid: isNonceValid,

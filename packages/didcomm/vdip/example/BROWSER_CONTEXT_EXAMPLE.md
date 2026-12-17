@@ -50,7 +50,7 @@ The example showcases a realistic scenario where:
 4. **Holder** receives the URL and opens it in a browser
 5. The URL redirects to a **Verification Server** (3rd party) with a simple HTML UI
 6. User approves/declines the verification request via a button
-7. **Verification Server** sends the result back to **Issuer Server**
+7. **Verification Server** reports its own result, with the user's decision, to the **Issuer Server**
 8. **Issuer** validates the verification result and issues the credential
 9. **Holder** receives the verifiable credential
 
@@ -84,9 +84,9 @@ Holder -> User: Display URL
 User -> Verifier: Open URL\n(Browser)
 activate Verifier
 
-Verifier -> User: Show verification UI
-User -> Verifier: Prove claims
-Verifier -> Issuer: POST verification result\n(HTTP)
+Verifier -> User: Show verification UI\n(one-time state)
+User -> Verifier: Prove claims, decide\n(POST /decision + state)
+Verifier -> Issuer: POST verification result\n(HTTP + x-verification-secret)
 deactivate Verifier
 
 activate Issuer
@@ -102,7 +102,7 @@ Holder -> User: Credential received
 
 - **Holder Client** (DIDComm): Requests credentials and receives issued VCs using DIDComm
 - **Issuer Server** (DIDComm + HTTP port 8080): Decides when to trigger context switch, handles verification callbacks, issues credentials. It runs a web server on port 8080 with webhook, triggered by Verification Server after Holder successfully finishes verification. Webhook can be implemented according to <https://devdocs.veriff.com/docs/webhooks-guide> and <https://github.com/Veriff/js-integration-demo>.
-- **Verification Server** (HTTP port 8081): Third-party service for user verification with web UI, provides utilities for verification and claims proofs.
+- **Verification Server** (HTTP port 8081): Third-party service for user verification with web UI, provides utilities for verification and claims proofs. It is the only caller the Issuer Server accepts results from: they share a secret, made for each run, that it sends in the `x-verification-secret` header.
 
 ## Prerequisites
 
@@ -186,7 +186,6 @@ dart run example/browser_context_with_servers_example.dart
 
    - Display verification details
    - Show approve/deny buttons
-   - Auto-submit after 3 seconds (for demo purposes)
 
 5. **Verification Callback**:
 
@@ -263,10 +262,13 @@ or `::1`, with no user info, query, fragment, backslash or whitespace.
 
 ### 4. Verification Flow
 
-- Issuer Server redirects to Verification Server
-- User sees HTML verification page
-- User clicks Approve/Deny
-- Result is sent back to Issuer Server via POST
+- The Issuer Server redirects the browser to the Verification Server's `/verify` page.
+- The Verification Server runs its own checks, records the outcome in a session, and serves the page with a one-time `state`. In this example the user's review of the page stands in for those checks.
+- The user clicks Approve or Deny. The page posts the decision and the `state` to the Verification Server's `/decision`. The server refuses a post from another origin, or with an unknown, used or expired `state`.
+- The Verification Server reports the result from the session, with the user's decision, to the Issuer Server's `/verification-callback`. It sends the shared secret in the `x-verification-secret` header; the Issuer Server answers 401 without it.
+- Each verification is used once. A callback that overlaps one in progress gets 409, and a later one gets 401.
+
+If you build your own Verification Server, keep the result on the server: never take it from the browser, and send the secret only from the server.
 
 ### 5. Credential Issuance
 

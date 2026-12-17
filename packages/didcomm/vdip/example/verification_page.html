@@ -177,7 +177,7 @@
     </style>
 </head>
 <body>
-    <div class="container">
+    <div class="container" data-state="{{STATE}}">
         <div class="icon">
             <svg width="32" height="32" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                 <path d="M12 2L4 6V11C4 16.55 7.84 21.74 13 23C18.16 21.74 22 16.55 22 11V6L12 2Z" fill="white" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -216,11 +216,9 @@
     <script>
         let submitted = false;
 
-        // Extract token from URL query parameters
-        function getTokenFromUrl() {
-            const urlParams = new URLSearchParams(window.location.search);
-            return urlParams.get('token');
-        }
+        // The one-time state this page was served with. The server takes the
+        // holder token and its own result from the session it names.
+        const state = document.querySelector('.container').dataset.state;
 
         async function submitVerification(approved) {
             if (submitted) return;
@@ -235,19 +233,16 @@
             status.style.display = 'block';
 
             try {
-                const token = getTokenFromUrl();
-                if (!token) {
-                    throw new Error('No token found in URL');
-                }
-
-                const response = await fetch('http://localhost:8080/verification-callback', {
+                // Send the decision to this page's own server, which reports
+                // the result to the issuer.
+                const response = await fetch('/decision', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/x-www-form-urlencoded',
                     },
                     body: new URLSearchParams({
-                        token: token,
-                        verified: approved.toString()
+                        state: state,
+                        approved: approved.toString()
                     })
                 });
 
@@ -273,10 +268,9 @@
                     throw new Error('Request failed');
                 }
             } catch (error) {
-                status.innerHTML = 'Error: ' + error.message;
+                // The state is used up once posted, so a retry needs a new page.
+                status.textContent = 'Error: ' + error.message + '. Reload the page to try again.';
                 status.className = 'status error';
-                buttons.forEach(btn => btn.disabled = false);
-                submitted = false;
             }
         }
 
