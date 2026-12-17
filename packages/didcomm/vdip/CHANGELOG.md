@@ -1,3 +1,7 @@
+## 2.0.9
+
+ - **FIX**(didcomm): verify holder JWTs with the key the header names (#326).
+
 ## 2.0.8
 
  - **FIX**: refuse non-web browser-context URLs and stop examples leaking tokens (#321).

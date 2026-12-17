@@ -1,3 +1,7 @@
+## 2.0.8
+
+ - **FIX**(didcomm): verify holder JWTs with the key the header names (#326).
+
 ## 2.0.7
 
  - **FIX**: keep DIDComm listeners alive when a message cannot be handled (#320).

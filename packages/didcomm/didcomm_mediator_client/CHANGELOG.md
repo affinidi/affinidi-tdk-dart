@@ -1,3 +1,7 @@
+## 2.1.2
+
+ - **FIX**(didcomm): verify holder JWTs with the key the header names (#326).
+
 ## 2.1.1
 
  - **FIX**: require ssi 3.9.7 so JWT credentials with a forged issuer are rejected (#315).

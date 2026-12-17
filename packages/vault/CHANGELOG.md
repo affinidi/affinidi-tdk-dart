@@ -1,3 +1,9 @@
+## 5.0.0
+
+> Note: This release has breaking changes.
+
+ - **BREAKING** **FEAT**(vault): refuse common backup passphrases (#318).
+
 - BREAKING CHANGE: `PassphrasePolicy` refuses common passphrases, such as
     `Password123!`, by default (`rejectCommon` is `true`). That covers
     `PassphrasePolicy.standard` and any policy built without

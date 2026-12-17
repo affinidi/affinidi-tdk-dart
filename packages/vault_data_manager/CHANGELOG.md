@@ -1,3 +1,7 @@
+## 4.1.1
+
+ - Update a dependency to the latest release.
+
 ## 4.1.0
 
  - **FEAT**: report failed access grants, bound request lifetime and the nonce cache, refuse short RSA keys (#319).
