@@ -1,3 +1,15 @@
+- BREAKING CHANGE: `PassphrasePolicy` refuses common passphrases, such as
+    `Password123!`, by default (`rejectCommon` is `true`). That covers
+    `PassphrasePolicy.standard` and any policy built without
+    `rejectCommon: false`. A refused passphrase gives the new violation
+    `PassphraseViolation.tooCommon` (`too_common`). `createBackup` now throws
+    `PassphrasePolicyException` with that violation for passphrases that 4.0.x
+    accepted, so map `too_common` to a message. A `switch` over
+    `PassphraseViolation` must handle the new value.
+    `PassphrasePolicy(rejectCommon: false)` turns the rule off.
+    `restoreBackup` does not apply the policy, so existing backups still
+    restore.
+
 ## 4.0.2
 
  - Update a dependency to the latest release.
