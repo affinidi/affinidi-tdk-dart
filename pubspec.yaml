@@ -2,9 +2,9 @@ name: affinidi_tdk_dart
 description: Dart Packages for Affinidi TDK
 publish_to: none
 environment:
-  sdk: ^3.8.0
+  sdk: ^3.10.0
+# PoC ONLY: didcomm members are left out because didcomm 2.5.0 needs elliptic ^0.3.11 while ssi 4.x needs ^0.4.0.
 workspace:
-  - clients/didcomm/atlas_didcomm_client
   - clients/login_configuration_client
   - clients/credential_issuance_client
   - clients/iam_client
@@ -25,13 +25,9 @@ workspace:
   - packages/vault_iota/example
   - packages/vault_flutter_utils
   - packages/vault_flutter_utils/example/flutter_secure_storage
-  - packages/integration_tests
   - packages/vault_edge_drift_provider
   - packages/vault_edge_drift_provider/example
   - packages/vault_edge_provider
-  - packages/didcomm/didcomm_mediator_client
-  - packages/didcomm/vdsp
-  - packages/didcomm/vdip
   - packages/common/example
   - packages/consumer_auth_provider/example
   - packages/vault/example
@@ -108,3 +104,8 @@ melos:
           - "*integration_tests*"
     coverage-report:
       run: ./scripts/coverage-report.sh
+
+# PoC ONLY: use the unreleased ssi branch from a local checkout. Do not merge.
+dependency_overrides:
+  ssi:
+    path: ../affinidi-ssi-dart
