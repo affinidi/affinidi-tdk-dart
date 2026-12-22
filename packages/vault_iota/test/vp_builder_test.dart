@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:affinidi_tdk_vault_iota/affinidi_tdk_vault_iota.dart';
 import 'package:ssi/ssi.dart';
 import 'package:test/test.dart';
@@ -101,6 +103,83 @@ void main() {
   const builder = VpBuilder();
   const nonce = 'test-nonce-abc';
   const domain = 'did:key:test-verifier';
+
+  group('VpBuilder with a post-quantum holder key', () {
+    test('signs a DM v2 VP with ML-DSA-44 that ssi verifies', () async {
+      final holder = await _buildSigner(
+        keyType: KeyType.mldsa44,
+        signatureScheme: SignatureScheme.mldsa44,
+      );
+      final credential = await _issueV2Vc(
+        issuerSigner: ed25519Signer,
+        holderDid: holder.did,
+      );
+
+      final json = await builder.build(
+        signer: holder,
+        credentials: [credential],
+        nonce: nonce,
+        domain: domain,
+      );
+
+      expect((json['proof'] as Map)['cryptosuite'], 'mldsa44-jcs-2024');
+      expect((json['proof'] as Map)['challenge'], nonce);
+      final suite = LdVpDm2Suite();
+      expect(
+        await suite.verifyIntegrity(suite.parse(jsonEncode(json))),
+        isTrue,
+      );
+    });
+
+    test('rejects a tampered ML-DSA-44 VP', () async {
+      final holder = await _buildSigner(
+        keyType: KeyType.mldsa44,
+        signatureScheme: SignatureScheme.mldsa44,
+      );
+      final credential = await _issueV2Vc(
+        issuerSigner: ed25519Signer,
+        holderDid: holder.did,
+      );
+      final json = await builder.build(
+        signer: holder,
+        credentials: [credential],
+        nonce: nonce,
+        domain: domain,
+      );
+      json['id'] = 'urn:uuid:${const Uuid().v4()}';
+
+      final suite = LdVpDm2Suite();
+      expect(
+        await suite.verifyIntegrity(suite.parse(jsonEncode(json))),
+        isFalse,
+      );
+    });
+
+    test('ML-DSA-65 and ML-DSA-87 have no VP proof suite yet', () async {
+      for (final (keyType, scheme) in [
+        (KeyType.mldsa65, SignatureScheme.mldsa65),
+        (KeyType.mldsa87, SignatureScheme.mldsa87),
+      ]) {
+        final holder = await _buildSigner(
+          keyType: keyType,
+          signatureScheme: scheme,
+        );
+        final credential = await _issueV2Vc(
+          issuerSigner: ed25519Signer,
+          holderDid: holder.did,
+        );
+        await expectLater(
+          builder.build(
+            signer: holder,
+            credentials: [credential],
+            nonce: nonce,
+            domain: domain,
+          ),
+          throwsA(isA<UnsupportedError>()),
+        );
+      }
+    });
+  });
 
   group('VpBuilder', () {
     group('when build is called', () {
