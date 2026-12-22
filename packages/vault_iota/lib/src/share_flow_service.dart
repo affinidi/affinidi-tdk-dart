@@ -7,6 +7,7 @@ import 'models/share_requirements.dart';
 import 'services/nonce_replay_store.dart';
 import 'share_flow_service_interface.dart';
 import 'utils/nonce_replay_cache.dart';
+import 'utils/post_quantum_request_jwt_verifier.dart';
 
 /// Implementation of [ShareFlowServiceInterface] that parses and validates
 /// OID4VP request URIs.
@@ -95,10 +96,29 @@ class ShareFlowService implements ShareFlowServiceInterface {
       _throw('client_id is required.', TdkExceptionType.missingClientId);
     }
 
-    final verifyResult = _cryptography.verifyJwt(
-      jwtToken: jwtToken,
-      didKey: payload.clientId,
-    );
+    // Post-quantum request JWTs (ML-DSA) are verified through ssi; everything
+    // else keeps the existing secp256k1 verification.
+    final VerifyJwtResult verifyResult;
+    try {
+      verifyResult =
+          PostQuantumRequestJwtVerifier.postQuantumAlgorithmOf(jwtToken) != null
+          ? await PostQuantumRequestJwtVerifier.verify(
+              jwt: jwtToken,
+              didKey: payload.clientId,
+            )
+          : _cryptography.verifyJwt(
+              jwtToken: jwtToken,
+              didKey: payload.clientId,
+            );
+    } catch (e) {
+      // The classical verifier throws for a client_id key it cannot use
+      // (anything but secp256k1); report it as a failed verification.
+      _throw(
+        'JWT signature verification failed.',
+        TdkExceptionType.invalidOrExpiredJwt,
+        originalMessage: e.toString(),
+      );
+    }
     if (!verifyResult.isValid) {
       _throw(
         'JWT signature verification failed.',
