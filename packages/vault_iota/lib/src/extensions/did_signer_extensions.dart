@@ -12,7 +12,9 @@ extension DidSignerProofGenerator on DidSigner {
   /// * [domain] - The `client_id` from the OID4VP request; binds the proof
   ///   to the verifier.
   ///
-  /// Throws [UnsupportedError] if the signer uses [SignatureScheme.rsa_pkcs1_sha256].
+  /// Throws [UnsupportedError] if the signer uses [SignatureScheme.rsa_pkcs1_sha256],
+  /// [SignatureScheme.mldsa65] or [SignatureScheme.mldsa87] (no VP proof suite
+  /// exists for them yet).
   EmbeddedProofGenerator toProofGenerator({
     required String nonce,
     required String domain,
@@ -36,6 +38,17 @@ extension DidSignerProofGenerator on DidSigner {
       challenge: nonce,
       domain: [domain],
       proofPurpose: ProofPurpose.authentication,
+    ),
+    // Experimental post-quantum suite (mldsa44-jcs-2024, W3C draft).
+    SignatureScheme.mldsa44 => DataIntegrityMldsaJcsGenerator(
+      signer: this,
+      challenge: nonce,
+      domain: [domain],
+      proofPurpose: ProofPurpose.authentication,
+    ),
+    SignatureScheme.mldsa65 ||
+    SignatureScheme.mldsa87 => throw UnsupportedError(
+      'No Data Integrity cryptosuite is defined for ${signatureScheme.alg}',
     ),
     SignatureScheme.rsa_pkcs1_sha256 => throw UnsupportedError(
       'RSA is not supported for VP signing',

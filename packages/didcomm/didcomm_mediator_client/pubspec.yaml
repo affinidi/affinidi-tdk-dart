@@ -5,7 +5,7 @@ homepage: https://github.com/affinidi/affinidi-tdk-dart/tree/main/packages/didco
 repository: https://github.com/affinidi/affinidi-tdk-dart
 
 environment:
-  sdk: ^3.8.0
+  sdk: ^3.10.0
 
 resolution: workspace
 
@@ -15,7 +15,7 @@ dependencies:
   dio: ^5.9.0
   json_annotation: ^4.9.0
   selective_disclosure_jwt: ^1.1.1
-  ssi: ^3.9.7
+  ssi: ^4.5.0
   uuid: ^4.5.1
 
 dev_dependencies:

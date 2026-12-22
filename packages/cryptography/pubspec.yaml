@@ -3,7 +3,7 @@ description: Cryptography package for Affinidi TDK that provides cryptographic f
 version: 4.0.0
 repository: https://github.com/affinidi/affinidi-tdk-dart
 environment:
-  sdk: ^3.8.0
+  sdk: ^3.10.0
 resolution: workspace
 dependencies:
   bs58: ^1.0.2
