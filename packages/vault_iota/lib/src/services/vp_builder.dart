@@ -6,6 +6,9 @@ import '../exceptions/tdk_exception_type.dart';
 import '../extensions/did_signer_extensions.dart';
 import '../models/vp_data_model.dart';
 
+const _dataIntegrityV2ContextUrl =
+    'https://w3id.org/security/data-integrity/v2';
+
 /// Defines the contract for building a signed Verifiable Presentation.
 abstract class VpBuilderInterface {
   /// Builds a signed VP from the given [signer], [credentials], [nonce],
@@ -104,7 +107,13 @@ class VpBuilder implements VpBuilderInterface {
     required EmbeddedProofGenerator proofGenerator,
   }) async {
     final unsigned = MutableVpDataModelV1(
-      context: MutableJsonLdContext.fromJson([dmV1ContextUrl]),
+      context: MutableJsonLdContext.fromJson([
+        dmV1ContextUrl,
+        // Data Integrity suites need this context on a v1 VP.
+        // Secp256k1Signature2019 does not, and its loader has no cached copy.
+        if (proofGenerator is! Secp256k1Signature2019Generator)
+          _dataIntegrityV2ContextUrl,
+      ]),
       id: Uri.parse('urn:uuid:${const Uuid().v4()}'),
       type: {'VerifiablePresentation'},
       holder: MutableHolder.uri(signer.did),

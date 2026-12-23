@@ -25,7 +25,7 @@ Future<void> main() async {
 
   late DidSigner holderSigner;
 
-  late List<LdVcDataModelV2> holderVerifiableCredentials;
+  late List<ParsedVerifiableCredential<dynamic>> holderVerifiableCredentials;
   late DcqlCredentialQuery verifierDcql;
 
   late DidDocument verifierDidDocument;
@@ -79,14 +79,21 @@ Future<void> main() async {
       KeyType.ed25519,
       KeyType.p256,
       KeyType.p384,
-      // KeyType.secp256k1,
+      KeyType.secp256k1,
       // KeyType.p521, not supported by ecdsa
     ]) {
       group(keyType.name, () {
         for (final didMethod in ['did:key', 'did:peer']) {
           group(didMethod, () {
             setUp(() async {
-              mockMediator = await MockMediator.init(keyType: keyType);
+              // DIDComm cannot encrypt with secp256k1 keys, so secp256k1 only
+              // signs the credentials and the presentation, and messaging
+              // uses p256 DIDs.
+              final messagingKeyType = keyType == KeyType.secp256k1
+                  ? KeyType.p256
+                  : keyType;
+
+              mockMediator = await MockMediator.init(keyType: messagingKeyType);
 
               final issuerDidManager = await createDidManager(
                 didMethod: didMethod,
@@ -101,28 +108,44 @@ Future<void> main() async {
 
               verifierDidManager = await createDidManager(
                 didMethod: didMethod,
-                keyType: keyType,
+                keyType: messagingKeyType,
               );
 
               await mockMediator.addClientForDidManager(verifierDidManager);
 
               holderDidManager = await createDidManager(
                 didMethod: didMethod,
-                keyType: keyType,
+                keyType: messagingKeyType,
               );
 
               await mockMediator.addClientForDidManager(holderDidManager);
 
-              holderSigner = await holderDidManager.getSigner(
-                holderDidManager.assertionMethod.first,
+              final holderSigningDidManager = keyType == messagingKeyType
+                  ? holderDidManager
+                  : await createDidManager(
+                      didMethod: didMethod,
+                      keyType: keyType,
+                    );
+
+              holderSigner = await holderSigningDidManager.getSigner(
+                holderSigningDidManager.assertionMethod.first,
               );
 
+              // ssi cannot sign a data model v1 presentation that embeds a v2
+              // credential with Secp256k1Signature2019, so secp256k1 holders
+              // share a v1 credential.
               holderVerifiableCredentials = [
-                await generateEmailLdVcV2(
-                  holderDid: holderSigner.did,
-                  holderEmail: holderEmail,
-                  issuerSigner: issuerSigner,
-                ),
+                keyType == KeyType.secp256k1
+                    ? await generateEmailLdVcV1(
+                        holderDid: holderSigner.did,
+                        holderEmail: holderEmail,
+                        issuerSigner: issuerSigner,
+                      )
+                    : await generateEmailLdVcV2(
+                        holderDid: holderSigner.did,
+                        holderEmail: holderEmail,
+                        issuerSigner: issuerSigner,
+                      ),
               ];
 
               verifierDcql = createDataQuery(
@@ -131,21 +154,28 @@ Future<void> main() async {
               );
             });
 
-            final proofSuits = keyType == KeyType.ed25519
-                ? [
-                    DataIntegrityProofSuite.eddsaJcs2022,
-                    // DataIntegrityProofSuite.eddsa_rdfc_2022,
-                  ]
-                : [
-                    DataIntegrityProofSuite.ecdsaJcs2019,
-                    // DataIntegrityProofSuite.ecdsa_rdfc_2019,
-                  ];
+            final proofSuits = switch (keyType) {
+              KeyType.ed25519 => [
+                DataIntegrityProofSuite.eddsaJcs2022,
+                // DataIntegrityProofSuite.eddsa_rdfc_2022,
+              ],
+              KeyType.secp256k1 => [
+                DataIntegrityProofSuite.secp256k1Signature2019,
+              ],
+              _ => [
+                DataIntegrityProofSuite.ecdsaJcs2019,
+                // DataIntegrityProofSuite.ecdsa_rdfc_2019,
+              ],
+            };
 
             for (final verifiablePresentationProofSuite in proofSuits) {
               group(verifiablePresentationProofSuite.value, () {
                 for (final verifiablePresentationDataModel in [
                   VerifiableCredentialsDataModel.v1,
-                  VerifiableCredentialsDataModel.v2,
+                  // Secp256k1Signature2019 is a data model v1 suite only.
+                  if (verifiablePresentationProofSuite !=
+                      DataIntegrityProofSuite.secp256k1Signature2019)
+                    VerifiableCredentialsDataModel.v2,
                 ]) {
                   group('data model ${verifiablePresentationDataModel.name}', () {
                     test('VDSP works correctly', () async {
@@ -222,6 +252,34 @@ Future<void> main() async {
                               if (body.comment != comment) {
                                 testCompleter.completeError(
                                   Exception('Comment does not match'),
+                                );
+
+                                return;
+                              }
+
+                              // Only Data Integrity suites add the Data
+                              // Integrity context to a v1 presentation.
+                              final presentationContext = verifiablePresentation
+                                  ?.context
+                                  .toJson();
+                              final hasDataIntegrityContext =
+                                  presentationContext is List &&
+                                  presentationContext.contains(
+                                    'https://w3id.org/security/data-integrity/v2',
+                                  );
+                              final expectsDataIntegrityContext =
+                                  verifiablePresentationDataModel ==
+                                      VerifiableCredentialsDataModel.v1 &&
+                                  verifiablePresentationProofSuite !=
+                                      DataIntegrityProofSuite
+                                          .secp256k1Signature2019;
+
+                              if (hasDataIntegrityContext !=
+                                  expectsDataIntegrityContext) {
+                                testCompleter.completeError(
+                                  Exception(
+                                    'Unexpected presentation @context: $presentationContext',
+                                  ),
                                 );
 
                                 return;
