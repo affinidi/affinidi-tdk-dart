@@ -62,10 +62,10 @@ melos:
         flutter: true
         includePrivatePackages: false
     test:
-      run: |
-        melos run test-flutter
-        melos run test-dart
-        melos run coverage-report
+      # Chained with && so a failing step fails the script. As separate
+      # lines, only the last step's exit code counted and CI passed with
+      # failing tests.
+      run: melos run test-flutter && melos run test-dart && melos run coverage-report
     test-flutter:
       description: Run tests in each flutter package
       exec: flutter test --coverage --reporter expanded

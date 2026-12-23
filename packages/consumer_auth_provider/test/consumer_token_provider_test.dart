@@ -47,7 +47,7 @@ void main() {
         final didNotMatchingAccessToken =
             'eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiYWRtaW4iOnRydWUsImlhdCI6MTc0NzEzOTUxMH0.X6H9s4aBB_LNdra0XSL1poQsBlcwB6DgJq7U5r_aIzOlc8zhsNi5FY8knQeDZ2v8Cj9DFSoXTAoiXV73qDpx0A';
         dioAdapter.mockRequestWithReply(
-          url: 'https://apse1.api.affinidi.io/iam/v1/consumer/oauth2/token',
+          url: 'https://apse1.api.affinidi.io/cid/v1/consumer/oauth2/token',
           httpMethod: HttpMethod.post,
           statusCode: 200,
           data: {'access_token': didNotMatchingAccessToken},
@@ -77,7 +77,7 @@ void main() {
         final didMatchingAccessToken =
             'eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiIsImtpZCI6ImQyMjdiMDI4LTlkNjQtNGNlOS05N2UwLWEyODcyM2UyN2IxOCJ9.eyJzdWIiOiJkaWQ6a2V5OnpRM3NoYTU2amdMMzM3NXV0dnVtVGFmQ0ZlTE1NQ1JtdnNnZ3k2TFlkYVlzejFRSjEiLCJhdWQiOiJodHRwczovL2Fwc2UxLmFwaS5hZmZpbmlkaS5pbyIsImlzcyI6Imh0dHBzOi8vYXBzZTEuYXBpLmFmZmluaWRpLmlvL2lhbSIsImlhdCI6MTc0NzA1MjkxNCwiZXhwIjoxNzQ3MDU2NTE0LCJqdGkiOiIwODUyZjM1Ni0yMjBhLTQwZWEtYjg0Mi1lMzUyZDM0ZTdlMWQifQ.t4s-UUzwsPyU8oVO1B7MU0v-yxLQi_Un246qMdtLco8dHP7mpOuEvQ9f82W6egXbXDAg6z4H1WlMk9G0xA5mww';
         dioAdapter.mockRequestWithReply(
-          url: 'https://apse1.api.affinidi.io/iam/v1/consumer/oauth2/token',
+          url: 'https://apse1.api.affinidi.io/cid/v1/consumer/oauth2/token',
           httpMethod: HttpMethod.post,
           statusCode: 200,
           data: {'access_token': didMatchingAccessToken},
