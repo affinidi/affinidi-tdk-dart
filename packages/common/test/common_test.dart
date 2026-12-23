@@ -292,15 +292,15 @@ void main() {
       );
       expect(
         Environment.fetchElementsAuthTokenUrl(null, envTypeLocal, mumbaiRegion),
-        equals('https://aps1.dev.auth.developer.affinidi.io/auth/oauth2/token'),
+        equals('https://apse1.dev.auth.developer.affinidi.io/auth/oauth2/token'),
       );
       expect(
         Environment.fetchElementsAuthTokenUrl(null, envTypeDev, mumbaiRegion),
-        equals('https://aps1.dev.auth.developer.affinidi.io/auth/oauth2/token'),
+        equals('https://apse1.dev.auth.developer.affinidi.io/auth/oauth2/token'),
       );
       expect(
         Environment.fetchElementsAuthTokenUrl(null, envTypeProd, mumbaiRegion),
-        equals('https://aps1.auth.developer.affinidi.io/auth/oauth2/token'),
+        equals('https://apse1.auth.developer.affinidi.io/auth/oauth2/token'),
       );
     });
 
@@ -337,37 +337,37 @@ void main() {
       expect(
         Environment.fetchConsumerAudienceUrl(local),
         equals(
-          'https://apse1.dev.api.affinidi.io/iam/v1/consumer/oauth2/token',
+          'https://apse1.dev.api.affinidi.io/cid/v1/consumer/oauth2/token',
         ),
       );
       expect(
         Environment.fetchConsumerAudienceUrl(dev),
         equals(
-          'https://apse1.dev.api.affinidi.io/iam/v1/consumer/oauth2/token',
+          'https://apse1.dev.api.affinidi.io/cid/v1/consumer/oauth2/token',
         ),
       );
       expect(
         Environment.fetchConsumerAudienceUrl(prod),
-        equals('https://apse1.api.affinidi.io/iam/v1/consumer/oauth2/token'),
+        equals('https://apse1.api.affinidi.io/cid/v1/consumer/oauth2/token'),
       );
       expect(
         Environment.fetchConsumerAudienceUrl(null, envTypeLocal, mumbaiRegion),
-        equals('https://aps1.dev.api.affinidi.io/iam/v1/consumer/oauth2/token'),
+        equals('https://aps1.dev.api.affinidi.io/cid/v1/consumer/oauth2/token'),
       );
       expect(
         Environment.fetchConsumerAudienceUrl(null, envTypeDev, mumbaiRegion),
-        equals('https://aps1.dev.api.affinidi.io/iam/v1/consumer/oauth2/token'),
+        equals('https://aps1.dev.api.affinidi.io/cid/v1/consumer/oauth2/token'),
       );
       expect(
         Environment.fetchConsumerAudienceUrl(null, envTypeProd, mumbaiRegion),
-        equals('https://aps1.api.affinidi.io/iam/v1/consumer/oauth2/token'),
+        equals('https://aps1.api.affinidi.io/cid/v1/consumer/oauth2/token'),
       );
     });
 
     test('Consumer Audience URL defaults to prod', () {
       expect(
         Environment.fetchConsumerAudienceUrl(),
-        equals('https://apse1.api.affinidi.io/iam/v1/consumer/oauth2/token'),
+        equals('https://apse1.api.affinidi.io/cid/v1/consumer/oauth2/token'),
       );
     });
 
@@ -460,11 +460,11 @@ void main() {
       );
       expect(
         VaultUtils.fetchElementsVaultApiUrl(dev),
-        equals('https://dev.api.vault.affinidi.com'),
+        equals('https://apse1.dev.api.vault.affinidi.com'),
       );
       expect(
         VaultUtils.fetchElementsVaultApiUrl(prod),
-        equals('https://api.vault.affinidi.com'),
+        equals('https://apse1.api.vault.affinidi.com'),
       );
     });
 
@@ -486,7 +486,7 @@ void main() {
     test('Vault URL defaults to prod', () {
       expect(
         VaultUtils.fetchElementsVaultApiUrl(),
-        equals('https://api.vault.affinidi.com'),
+        equals('https://apse1.api.vault.affinidi.com'),
       );
     });
 

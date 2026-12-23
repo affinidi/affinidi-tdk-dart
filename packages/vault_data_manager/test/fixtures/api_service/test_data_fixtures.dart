@@ -7,7 +7,7 @@ class TestDataFixtures {
   static const String schemaUrl =
       'https://schema.affinidi.io/profile-template/template.json';
   static const String jwksUrl =
-      'https://api.vault.affinidi.com/vfs/.well-known/jwks.json';
+      'https://apse1.api.vault.affinidi.com/vfs/.well-known/jwks.json';
 
   static const String testHash = 'hash';
   static const String testDid = 'did:test:123';
