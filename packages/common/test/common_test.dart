@@ -292,11 +292,15 @@ void main() {
       );
       expect(
         Environment.fetchElementsAuthTokenUrl(null, envTypeLocal, mumbaiRegion),
-        equals('https://apse1.dev.auth.developer.affinidi.io/auth/oauth2/token'),
+        equals(
+          'https://apse1.dev.auth.developer.affinidi.io/auth/oauth2/token',
+        ),
       );
       expect(
         Environment.fetchElementsAuthTokenUrl(null, envTypeDev, mumbaiRegion),
-        equals('https://apse1.dev.auth.developer.affinidi.io/auth/oauth2/token'),
+        equals(
+          'https://apse1.dev.auth.developer.affinidi.io/auth/oauth2/token',
+        ),
       );
       expect(
         Environment.fetchElementsAuthTokenUrl(null, envTypeProd, mumbaiRegion),
