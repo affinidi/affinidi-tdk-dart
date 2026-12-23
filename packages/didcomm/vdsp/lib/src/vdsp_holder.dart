@@ -10,6 +10,11 @@ import 'package:uuid/uuid.dart';
 import '../affinidi_tdk_vdsp.dart';
 import 'handler_error.dart';
 
+/// Data Integrity context. A data model v1 presentation needs it alongside
+/// [dmV1ContextUrl] for its Data Integrity proof to be accepted.
+const _dataIntegrityV2ContextUrl =
+    'https://w3id.org/security/data-integrity/v2';
+
 /// Implements the VDSP protocol for a holder, supporting feature discovery, credential filtering, and data sharing.
 class VdspHolder {
   /// The mediator client used for DIDComm communication.
@@ -321,7 +326,10 @@ class VdspHolder {
       case VerifiableCredentialsDataModel.v1:
         {
           final unsignedVerifiablePresentation = MutableVpDataModelV1(
-            context: MutableJsonLdContext.fromJson([dmV1ContextUrl]),
+            context: MutableJsonLdContext.fromJson([
+              dmV1ContextUrl,
+              _dataIntegrityV2ContextUrl,
+            ]),
             id: Uri.parse(const Uuid().v4()),
             type: {'VerifiablePresentation'},
             holder: MutableHolder.uri(verifiablePresentationSigner.did),

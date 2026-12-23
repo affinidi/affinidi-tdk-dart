@@ -184,7 +184,10 @@ Future<LdVpDataModelV1> createVerifiablePresentation({
   return await suite.issue(
     unsignedData: VpDataModelV1.fromMutable(
       MutableVpDataModelV1(
-        context: MutableJsonLdContext.fromJson([dmV1ContextUrl]),
+        context: MutableJsonLdContext.fromJson([
+          dmV1ContextUrl,
+          'https://w3id.org/security/data-integrity/v2',
+        ]),
         id: Uri.parse(const Uuid().v4()),
         type: {'VerifiablePresentation'},
         holder: MutableHolder.uri(signer.did),
