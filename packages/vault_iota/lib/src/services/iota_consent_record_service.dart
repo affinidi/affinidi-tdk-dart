@@ -1,4 +1,4 @@
-import 'dart:convert' show jsonEncode;
+import 'dart:convert';
 
 import 'package:affinidi_tdk_common/affinidi_tdk_common.dart' hide LogLevel;
 import 'package:affinidi_tdk_cryptography/affinidi_tdk_cryptography.dart';
@@ -20,6 +20,15 @@ import 'iota_consent_record_service_interface.dart';
 import 'iota_share_response_service_interface.dart';
 import 'share_requirements_matcher_service.dart';
 
+/// Hash algorithm of the keys of a consent record.
+enum ConsentHashAlgorithm {
+  /// SHA-1, as written by the Affinidi Vault app and earlier TDK versions.
+  sha1,
+
+  /// SHA-256.
+  sha256,
+}
+
 /// Persists a consent record after a successful Iota OID4VP share.
 ///
 /// Computes an internal fingerprint and delegates storage to the
@@ -40,12 +49,18 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
   final IotaShareResponseServiceInterface _shareResponseService;
   final Logger _logger;
   final DcqlVcAdapter _vcAdapter;
+  final ConsentHashAlgorithm _writeHashAlgorithm;
 
   /// Creates an [IotaConsentRecordService].
   ///
   /// Parameters:
   /// * [store] - Consumer-provided storage backend for consent records.
-  /// * [cryptography] - Cryptography service used to compute SHA-1 hashes.
+  /// * [cryptography] - Cryptography service used to compute the hashes.
+  /// * [writeHashAlgorithm] - Algorithm for the hashes of newly saved records.
+  ///   Defaults to [ConsentHashAlgorithm.sha1], which the Affinidi Vault app
+  ///   (it shares the consent store) reads today. Lookups always accept both
+  ///   algorithms, so switch this to [ConsentHashAlgorithm.sha256] only once
+  ///   every app sharing the store reads SHA-256 hashes.
   /// * [shareResponseService] - Service used to build and submit the VP.
   /// * [logger] - Optional logger; defaults to [Logger.instance].
   IotaConsentRecordService({
@@ -53,7 +68,9 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
     required CryptographyServiceInterface cryptography,
     required IotaShareResponseServiceInterface shareResponseService,
     Logger? logger,
+    ConsentHashAlgorithm writeHashAlgorithm = ConsentHashAlgorithm.sha1,
   }) : _store = store,
+       _writeHashAlgorithm = writeHashAlgorithm,
        _cryptography = cryptography,
        _shareResponseService = shareResponseService,
        _logger = logger ?? Logger.instance,
@@ -73,7 +90,11 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
     bool isConsentManagementEnabled = false,
   }) async {
     final clientId = shareRequest.request.clientId;
-    final requestHash = _computeRequestHash(shareRequest, vaultId);
+    final requestHash = _computeRequestHash(
+      shareRequest,
+      vaultId,
+      _writeHashAlgorithm,
+    );
     final sharedVcIds = sharedVcs.map((vc) => vc.id?.toString() ?? '').toList();
     final hash = _computeConsentHash(
       profileId: profileId,
@@ -83,6 +104,7 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
       logo: verifierMetadata.logo,
       siteUrl: verifierMetadata.origin,
       vcsFingerprint: _stringifyVcs(sharedVcs),
+      algorithm: _writeHashAlgorithm,
     );
 
     try {
@@ -152,10 +174,22 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
     required VerifierClientMetadata verifierMetadata,
     required String vaultId,
   }) async {
-    final requestHash = _computeRequestHash(shareRequest, vaultId);
+    // Records written by an older TDK or by the Vault app use SHA-1; newer
+    // ones may use SHA-256. Look for both. Computed outside the try so an
+    // invalid presentation definition still throws.
+    final requestHashes = [
+      for (final algorithm in ConsentHashAlgorithm.values)
+        _computeRequestHash(shareRequest, vaultId, algorithm),
+    ];
     final List<IotaConsentRecord> candidates;
     try {
-      candidates = await _store.findAllByRequestHash(requestHash);
+      final found = <String, IotaConsentRecord>{};
+      for (final requestHash in requestHashes) {
+        for (final record in await _store.findAllByRequestHash(requestHash)) {
+          found[record.hash] = record;
+        }
+      }
+      candidates = found.values.toList();
     } catch (e) {
       // A failure to read prior consent must not block the user — they can
       // still consent manually. Decline automatic consent instead of throwing
@@ -341,7 +375,7 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
 
       if (record.clientId != shareRequest.request.clientId) continue;
 
-      final currentHash = _computeConsentHash(
+      final currentHashes = _consentHashes(
         profileId: record.profileId,
         vaultId: vaultId,
         clientId: record.clientId,
@@ -351,7 +385,7 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
         vcsFingerprint: _stringifyVcs(previouslySelectedVcs),
       );
 
-      if (record.hash != currentHash) continue;
+      if (!currentHashes.contains(record.hash)) continue;
 
       final redirectUri = await _shareResponseService.submitShareResponse(
         shareRequest: shareRequest,
@@ -455,7 +489,7 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
 
       if (record.clientId != shareRequest.request.clientId) continue;
 
-      final currentHash = _computeConsentHash(
+      final currentHashes = _consentHashes(
         profileId: record.profileId,
         vaultId: vaultId,
         clientId: record.clientId,
@@ -465,7 +499,7 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
         vcsFingerprint: _stringifyVcs(previouslySelectedVcs),
       );
 
-      if (record.hash != currentHash) continue;
+      if (!currentHashes.contains(record.hash)) continue;
 
       final redirectUri = await _shareResponseService.submitShareResponse(
         shareRequest: shareRequest,
@@ -485,7 +519,11 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
   /// credential-query ids). Computing this inside the SDK guarantees the save
   /// and lookup paths always agree, so auto-consent can never silently miss
   /// because a caller hashed the request differently.
-  String _computeRequestHash(Oid4vpShareRequest shareRequest, String vaultId) {
+  String _computeRequestHash(
+    Oid4vpShareRequest shareRequest,
+    String vaultId,
+    ConsentHashAlgorithm algorithm,
+  ) {
     final groupIds = switch (shareRequest) {
       PexShareRequest pex => PresentationDefinitionParser.parseInputDescriptors(
         pex.presentationDefinition,
@@ -494,9 +532,9 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
         dcql.dcqlQuery.credentials.map((credential) => credential.id).toList(),
     };
     final sortedIds = [...groupIds]..sort();
-    return _cryptography.createHash(
-      hashSource:
-          '${shareRequest.request.clientId}|$vaultId|${sortedIds.join(',')}',
+    return _hash(
+      '${shareRequest.request.clientId}|$vaultId|${sortedIds.join(',')}',
+      algorithm,
     );
   }
 
@@ -529,10 +567,45 @@ class IotaConsentRecordService implements IotaConsentRecordServiceInterface {
     required String? logo,
     required String? siteUrl,
     required String vcsFingerprint,
-  }) => _cryptography.createHash(
-    hashSource:
-        '$profileId|$vaultId|$clientId|${verifierName ?? ''}|${logo ?? ''}|${siteUrl ?? ''}|$vcsFingerprint',
+    required ConsentHashAlgorithm algorithm,
+  }) => _hash(
+    '$profileId|$vaultId|$clientId|${verifierName ?? ''}|${logo ?? ''}|${siteUrl ?? ''}|$vcsFingerprint',
+    algorithm,
   );
+
+  /// Every hash a stored record for these fields may carry: one per
+  /// [ConsentHashAlgorithm].
+  Set<String> _consentHashes({
+    required String profileId,
+    required String vaultId,
+    required String clientId,
+    required String? verifierName,
+    required String? logo,
+    required String? siteUrl,
+    required String vcsFingerprint,
+  }) => {
+    for (final algorithm in ConsentHashAlgorithm.values)
+      _computeConsentHash(
+        profileId: profileId,
+        vaultId: vaultId,
+        clientId: clientId,
+        verifierName: verifierName,
+        logo: logo,
+        siteUrl: siteUrl,
+        vcsFingerprint: vcsFingerprint,
+        algorithm: algorithm,
+      ),
+  };
+
+  String _hash(String source, ConsentHashAlgorithm algorithm) =>
+      switch (algorithm) {
+        ConsentHashAlgorithm.sha1 => _cryptography.createHash(
+          hashSource: source,
+        ),
+        ConsentHashAlgorithm.sha256 => _cryptography.createSha256Hex(
+          bytes: utf8.encode(source),
+        ),
+      };
 
   /// Builds a pipe-joined fingerprint string from a list of [VerifiableCredential]s.
   ///

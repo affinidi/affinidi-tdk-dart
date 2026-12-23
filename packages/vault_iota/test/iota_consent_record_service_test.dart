@@ -35,6 +35,9 @@ void main() {
     when(
       () => cryptography.createHash(hashSource: any(named: 'hashSource')),
     ).thenReturn('mock_hash');
+    when(
+      () => cryptography.createSha256Hex(bytes: any(named: 'bytes')),
+    ).thenReturn('mock_hash_sha256');
 
     when(() => store.saveOrUpdate(any())).thenAnswer((_) async {});
     when(
@@ -1643,4 +1646,59 @@ void main() {
       );
     },
   );
+
+  group('consent hash algorithm', () {
+    Future<IotaConsentRecord> saveWith(IotaConsentRecordService svc) async {
+      await svc.saveConsentRecord(
+        shareRequest: IotaConsentRecordFixtures.shareRequest,
+        verifierMetadata: IotaConsentRecordFixtures.verifierMetadata,
+        profileId: IotaConsentRecordFixtures.profileId,
+        profileName: IotaConsentRecordFixtures.profileName,
+        vaultId: IotaConsentRecordFixtures.vaultId,
+        sharedVcs: [IotaConsentRecordFixtures.makeVc()],
+        claimedVcTypesCsv: 'SomeType',
+        isAutoShareEnabled: false,
+      );
+      return verify(() => store.saveOrUpdate(captureAny())).captured.last
+          as IotaConsentRecord;
+    }
+
+    test('writes SHA-1 keys by default, as the Vault app does', () async {
+      final record = await saveWith(service);
+
+      expect(record.hash, 'mock_hash');
+      expect(record.requestHash, 'mock_hash');
+      verifyNever(
+        () => cryptography.createSha256Hex(bytes: any(named: 'bytes')),
+      );
+    });
+
+    test('writes SHA-256 keys when asked to', () async {
+      final sha256Service = IotaConsentRecordService(
+        store: store,
+        cryptography: cryptography,
+        shareResponseService: shareResponseService,
+        writeHashAlgorithm: ConsentHashAlgorithm.sha256,
+      );
+
+      final record = await saveWith(sha256Service);
+
+      expect(record.hash, 'mock_hash_sha256');
+      expect(record.requestHash, 'mock_hash_sha256');
+    });
+
+    test('automatic consent looks up both SHA-1 and SHA-256 keys', () async {
+      when(() => store.findAllByRequestHash(any())).thenAnswer((_) async => []);
+
+      await service.tryAutomaticConsent(
+        shareRequest: IotaConsentRecordFixtures.shareRequest,
+        matchedCredentials: IotaConsentRecordFixtures.claimedCredentials(),
+        verifierMetadata: IotaConsentRecordFixtures.verifierMetadata,
+        vaultId: IotaConsentRecordFixtures.vaultId,
+      );
+
+      verify(() => store.findAllByRequestHash('mock_hash')).called(1);
+      verify(() => store.findAllByRequestHash('mock_hash_sha256')).called(1);
+    });
+  });
 }
