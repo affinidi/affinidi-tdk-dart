@@ -5,9 +5,13 @@ on:
       - main
 jobs:
   dart-pipeline:
-    uses: affinidi/pipeline-dart/.github/workflows/release.yaml@09fa35547ead0582193a159eef0ef6d7cab6764c # main on 12 Dec 2026
-    # Inherited because the called workflow reads RELEASE_BOT_APP_ID and RELEASE_BOT_PKEY, passes SNYK_SCANNER_TOKEN,
-    # SNYK_SCANNER_REGION and SNYK_GLOBAL_POLICY on to its security scanner, and declares no secrets.
-    secrets: inherit
+    uses: affinidi/pipeline-dart/.github/workflows/release.yaml@e0c5090f218f6195f74ee4da7fb8274e8a7ac69e # main on 22 Dec 2026
+    # Only the secrets the called workflow declares: the release bot's, and the three it hands to its security scanner.
+    secrets:
+      SNYK_SCANNER_TOKEN: ${{ secrets.SNYK_SCANNER_TOKEN }}
+      SNYK_SCANNER_REGION: ${{ secrets.SNYK_SCANNER_REGION }}
+      SNYK_GLOBAL_POLICY: ${{ secrets.SNYK_GLOBAL_POLICY }}
+      RELEASE_BOT_APP_ID: ${{ secrets.RELEASE_BOT_APP_ID }}
+      RELEASE_BOT_PKEY: ${{ secrets.RELEASE_BOT_PKEY }}
     with:
       flutter-version: '3.35.7'
