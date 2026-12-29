@@ -81,6 +81,40 @@ Future<LdVcDataModelV2> generateEmailLdVcV2({
   return issuedCredential;
 }
 
+Future<LdVcDataModelV1> generateEmailLdVcV1({
+  required String holderDid,
+  required String holderEmail,
+  required DidSigner issuerSigner,
+}) async {
+  final unsignedCredential = VcDataModelV1(
+    context: JsonLdContext.fromJson([
+      dmV1ContextUrl,
+      'https://schema.affinidi.io/TEmailV1R0.jsonld',
+    ]),
+    credentialSchema: [
+      CredentialSchema(
+        id: Uri.parse('https://schema.affinidi.io/TEmailV1R0.json'),
+        type: 'JsonSchemaValidator2018',
+      ),
+    ],
+    id: Uri.parse(const Uuid().v4()),
+    issuer: Issuer.uri(issuerSigner.did),
+    type: {'VerifiableCredential', 'Email'},
+    issuanceDate: DateTime.now().toUtc(),
+    credentialSubject: [
+      CredentialSubject.fromJson({'id': holderDid, 'email': holderEmail}),
+    ],
+  );
+
+  return LdVcDm1Suite().issue(
+    unsignedData: unsignedCredential,
+    proofGenerator: Secp256k1Signature2019Generator(
+      signer: issuerSigner,
+      proofPurpose: ProofPurpose.assertionMethod,
+    ),
+  );
+}
+
 DcqlCredentialQuery createDataQuery({
   required CredentialFormat format,
   required List<String> path,
@@ -184,7 +218,10 @@ Future<LdVpDataModelV1> createVerifiablePresentation({
   return await suite.issue(
     unsignedData: VpDataModelV1.fromMutable(
       MutableVpDataModelV1(
-        context: MutableJsonLdContext.fromJson([dmV1ContextUrl]),
+        context: MutableJsonLdContext.fromJson([
+          dmV1ContextUrl,
+          'https://w3id.org/security/data-integrity/v2',
+        ]),
         id: Uri.parse(const Uuid().v4()),
         type: {'VerifiablePresentation'},
         holder: MutableHolder.uri(signer.did),

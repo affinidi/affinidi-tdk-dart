@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:affinidi_tdk_vault_iota/affinidi_tdk_vault_iota.dart';
 import 'package:ssi/ssi.dart';
 import 'package:test/test.dart';
@@ -75,8 +77,9 @@ Future<LdVcDataModelV2> _issueV2Vc({
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 void main() {
-  // secp256k1 → Secp256k1Signature2019Generator → compatible with DM v1 VP context.
-  // ed25519   → DataIntegrityEddsaJcsGenerator  → requires DM v2 context (includes data integrity).
+  // secp256k1 → Secp256k1Signature2019Generator → needs only the DM v1 context.
+  // ed25519 and P-256/384/521 → Data Integrity JCS generators → a DM v1 VP
+  // also needs the Data Integrity context.
   late DidSigner secp256k1Signer;
   late DidSigner ed25519Signer;
   late LdVcDataModelV1 vcV1;
@@ -190,6 +193,67 @@ void main() {
           );
           expect(result['id'], isNot(equals(second['id'])));
         });
+      });
+
+      group('and credentials are DM v1 and the holder signs with', () {
+        const dataIntegrityContextUrl =
+            'https://w3id.org/security/data-integrity/v2';
+
+        for (final (name, keyType, signatureScheme, expectsDataIntegrity) in [
+          ('ed25519', KeyType.ed25519, SignatureScheme.ed25519, true),
+          ('P-256', KeyType.p256, SignatureScheme.ecdsa_p256_sha256, true),
+          ('P-384', KeyType.p384, SignatureScheme.ecdsa_p384_sha384, true),
+          // P-521 is left out: ssi's ecdsa-jcs-2019 supports only P-256/384.
+          (
+            'secp256k1',
+            KeyType.secp256k1,
+            SignatureScheme.ecdsa_secp256k1_sha256,
+            false,
+          ),
+        ]) {
+          group(name, () {
+            late Map<String, dynamic> result;
+
+            setUpAll(() async {
+              final signer = await _buildSigner(
+                keyType: keyType,
+                signatureScheme: signatureScheme,
+              );
+              final credential = await _issueV1Vc(
+                issuerSigner: ed25519Signer,
+                holderDid: signer.did,
+              );
+              result = await builder.build(
+                signer: signer,
+                credentials: [credential],
+                nonce: nonce,
+                domain: domain,
+              );
+            });
+
+            test(
+              expectsDataIntegrity
+                  ? 'should add the Data Integrity context'
+                  : 'should not add the Data Integrity context',
+              () {
+                final context = result['@context'] as List<dynamic>;
+                expect(context, contains(dmV1ContextUrl));
+                expect(
+                  context.contains(dataIntegrityContextUrl),
+                  expectsDataIntegrity,
+                );
+              },
+            );
+
+            test('should produce a VP that verifies', () async {
+              final verification = await UniversalPresentationVerifier().verify(
+                UniversalPresentationParser.parse(jsonEncode(result)),
+              );
+              expect(verification.errors, isEmpty);
+              expect(verification.isValid, isTrue);
+            });
+          });
+        }
       });
 
       group('and credentials are DM v2', () {
